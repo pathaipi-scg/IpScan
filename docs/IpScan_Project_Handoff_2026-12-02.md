@@ -1,0 +1,207 @@
+# IpScan — Project Handoff
+
+**Date:** 2 December 2026  
+**Purpose:** Use this document to start a new chat and begin developing IpScan without reviewing the entire OpcTagManager conversation.
+
+## 1. Project Overview
+
+| Item | Details |
+|---|---|
+| Project Name | IpScan |
+| Proposed Project Title | IpScan – IT/OT Network & Asset Inventory |
+| Local Workspace | `D:\AI\IpScan` |
+| Target GitHub Repository | `https://github.com/pathaipi-scg/IpScan` |
+| Repository Visibility | Private recommended |
+| Source Project | `D:\AI\OpcTagManager` |
+| Source Repository | `https://github.com/pathaipi-scg/OpcTagManager` |
+| Source Server | `10.28.255.115` (LP2) |
+| Last Confirmed Source Branch / Commit | `main` / `cb43ae0` |
+| Proposed New Database | Microsoft SQL Server — `IpScan` |
+
+**Proposed GitHub Description:**
+
+> IT/OT Network Discovery, IP and MAC Address Scanning, Device Identification, OS Detection, Network Monitoring, and Asset Inventory Management.
+
+IpScan is the confirmed project name, replacing OTScan because the application is intended to support both IT and OT networks in the future, rather than being limited to industrial devices.
+
+## 2. Objectives and Core Principles
+
+OpcTagManager already includes an operational **OT Network Inventory** page. The objective is to extract its Network Scanner and Network Inventory capabilities into an independent application, reusing working code rather than unnecessarily rewriting the scanner from scratch.
+
+- Follow **COPY → EXTRACT → REFACTOR**, not MOVE.
+- Preserve the existing OpcTagManager application and its OT Network Inventory module in full.
+- IpScan must run independently of OpcTagManager, Kepware, OPC UA, Historian, and Alarm Sound.
+- Use a separate Git repository, Python virtual environment, configuration, application port, and database.
+- Do not copy `.git`, `.venv`, real `.env` files, credentials, logs, or complete production datasets into the new repository.
+- Do not modify or move existing Network Inventory data without approval. If historical data is needed, prepare a separate import plan.
+
+## 3. Latest Source Project Status
+
+### Git
+
+The Git Maintenance/Repack issue on LP2 was resolved by stopping stuck Git processes, running `git fsck --connectivity-only`, and fetching with automatic maintenance disabled for that command.
+
+- Restored `checkMapDrive.bat` from HEAD; the working tree was clean before pulling.
+- Git pull completed successfully as a fast-forward from `0d13dfd` to `cb43ae0` (10 commits, 48 files).
+- Successful command:
+
+```cmd
+cd /d D:\AI\OpcTagManager
+git -c maintenance.auto=false -c gc.auto=0 pull --ff-only origin main
+```
+
+Before copying, verify `git status` and `git log -1 --oneline` again because the source status may have changed after the pull and LP2 troubleshooting. No additional pull or restart is required solely to begin IpScan.
+
+### LP2 Runtime
+
+- OpcTagManager Web: `http://10.28.255.115:1865`
+- Existing SQL Database: `OpcTagMgr`
+- `LINE_NAME=LP2`, `PRODUCTION_LINE=LP2`
+- After correcting legacy TagMaster ownership (`LineName=NULL`), startup reconciliation succeeded: 1,319/1,319 tags, zero inserts, zero TagLevel deletes, successful commit, and reconciliation time of 0.443 s.
+- Historian Worker and Web Server startup succeeded, but post-restart InfluxDB writes have not been verified in this document.
+- The Alarm List displayed 225 alarms again, and existing mappings could be retrieved.
+- New UInt16 0/1 alarms reached the Mini PC. Duplicate mappings (AlarmId 433/435) were observed after saving again; duplicate resolution and automatic reload have not been fully verified.
+
+LP2 Alarm/OPC troubleshooting is separate from IpScan. Do not include OpcTagManager ownership repairs, alarm mapping changes, or SQL migrations in the new project.
+
+## 4. Phase 1 — Extract Existing Network Scanner
+
+### 4.1 Read-only Discovery Before Implementation
+
+Ask GitHub Copilot to inspect the source code at `D:\AI\OpcTagManager` and produce a verified dependency inventory:
+
+| Area | Items to Inspect |
+|---|---|
+| Backend | Scanner engine, discovery, device identification, inventory services, API routes, validation, background tasks |
+| Frontend | OT Network Inventory tab, HTML/JS/CSS, scan controls, device list, profiles, history, API calls |
+| Database | Tables, columns, keys, indexes, SQL queries, initialization/migration scripts |
+| Configuration | SQL connection, scan settings, timeouts, network profiles, paths, application settings |
+| Dependencies | Python packages, Windows commands, external executables, privileges |
+| Tests | Relevant scanner/API/database/UI tests and test fixtures |
+| Coupling | References to OpcTagManager, LineName, OPC, Kepware, Alarm, Historian, or shared utilities |
+
+Starting points include `OpcTagManager.py`, `services/`, `static/app.js`, `templates/opc_tag_manager.html`, `config/`, `sql/`, `tests/`, and search terms such as `OT Network Inventory`, `NetworkScan`, `NetworkDevice`, and `OTNetworkProfile`. Copilot must verify exact scanner/API filenames and schema definitions from the actual code rather than assuming them.
+
+The existing SSMS screenshots show table names beginning with `NetworkDeviceM`, `NetworkInventor`, `NetworkScanHist`, and `OTNetworkProfil`, but the names are truncated. Verify their complete names and actual structures before designing the new database.
+
+### 4.2 Create the Standalone Application
+
+Once the discovery report has been reviewed and approved:
+
+1. Create `D:\AI\IpScan` and a new Python virtual environment.
+2. Copy only the source code, UI, tests, and utilities required for Network Inventory.
+3. Separate the API/application entry point and remove dependencies unrelated to the Network Scanner.
+4. Create a new `.env.example`, `.gitignore`, dependency manifest, and README without exposing secrets.
+5. Design a separate SQL schema for IpScan with reviewable bootstrap/migration scripts.
+6. Use the existing UI as the baseline before rebranding and adapting it to IpScan.
+7. Run offline/mock tests before testing real networks within authorized scope.
+8. Initialize Git and push to the new repository after user approval and secret checks.
+
+**Proposed technology approach:** Retain Python/FastAPI and the existing frontend in Phase 1 if source inspection confirms their suitability. A framework change or complete UI redesign is unnecessary at this stage. MSSQL is the proposed database technology; the new database name, schema, runtime login, and port still require confirmation.
+
+### 4.3 Acceptance Criteria
+
+- IpScan runs without OpcTagManager or Kepware.
+- All agreed existing scanner/inventory capabilities operate correctly.
+- API, UI, and SQL use only IpScan configuration and its own database.
+- No changes are made to the OpcTagManager source code or production data.
+- Tests pass, and no credentials or real inventory data are committed to Git.
+- The README documents installation, configuration, execution, testing, and scanning limitations.
+
+## 5. Phase 2 — IT/OT Asset Inventory
+
+Extend Network Discovery into an IT/OT asset register for inventory management and IT audits, based on the previously discussed Excel asset register.
+
+| Category | Target Information |
+|---|---|
+| Network | IP Address, MAC Address, Hostname, Network/Subnet, Last Seen, Online/Offline |
+| Device | Device Name, Device Type, Manufacturer/Vendor, Model (when supported by evidence) |
+| Windows / OS | OS Name, Version, Edition, Build, Client/Server classification |
+| Asset Management | Owner/Team, Station/Location, Active Status, Purchase/Lease, Purchase Date, Lease Dates |
+| Reporting | Excel Export for IT Audit, search/filter, scan history |
+
+Proposed design requirements:
+
+- Separate scanner-discovered data from manually maintained data so that subsequent scans do not overwrite Owner, Station, or procurement information.
+- Support multiple IP/MAC addresses per device; do not use IP alone as a permanent asset identifier.
+- Detect Windows OS details through authorized WMI/CIM or other organization-approved methods when access is available. Do not infer OS details from ping or hostname alone.
+- ARP generally exposes MAC addresses within the same Layer 2 network; scanning across VLANs does not guarantee visibility of the destination MAC address.
+- A device that does not respond to ping is not necessarily offline.
+- Display Unknown/Not Available for information that cannot be verified; do not fabricate values.
+- Confirm the exact Excel format and data model with the user before implementation.
+
+## 6. Phase 3 — Network Monitoring (Future)
+
+- Support multiple subnets, VLANs, sites, and plants across IT and OT networks.
+- Maintain network profiles and separate scan scopes for each area.
+- Provide scheduled discovery, last-seen tracking, online/offline history, and notifications for new devices or IP/MAC changes according to agreed policies.
+- Provide dashboards and inventory comparisons between scan runs.
+- Configure rate limits, concurrency, timeouts, and exclusion lists appropriate for OT networks.
+
+These are future capabilities and are not required during Phase 1.
+
+## 7. Safety / Production Constraints
+
+- Initial discovery means read-only source inspection, not live network scanning.
+- Do not scan subnets or devices outside authorized scope.
+- Do not perform aggressive port scanning, credential guessing, or PLC/OPC writes.
+- Do not restart OpcTagManager, Kepware, MSSQL, InfluxDB, or Alarm Sound for the IpScan project.
+- Do not execute SQL migrations against `OpcTagMgr` to create IpScan.
+- Database/login creation, historical data import, and live scanning require prior scope approval.
+- Never commit real passwords to Git or expose them in reports.
+
+## 8. GitHub Copilot Prompt — Start in a New Chat
+
+Use the following prompt in Copilot with a workspace that can read `D:\AI\OpcTagManager`.
+
+```text
+We are starting a new standalone project named IpScan for IT/OT Network Discovery and Asset Inventory.
+
+Source project: D:\AI\OpcTagManager
+Source server: 10.28.255.115 (LP2)
+Source repository: pathaipi-scg/OpcTagManager
+Last confirmed source commit: cb43ae0 on main
+Target workspace: D:\AI\IpScan
+Target repository: pathaipi-scg/IpScan (private recommended)
+
+The existing OpcTagManager contains an OT Network Inventory module. We want to COPY and EXTRACT this module into IpScan, not move or remove it from the production application. Preserve the existing OpcTagManager and its data.
+
+Start with a read-only discovery phase only.
+
+1. Verify the current source Git branch, HEAD and working-tree status. Do not pull, merge or reset.
+2. Locate the complete OT Network Inventory implementation, including scanner services, API routes, frontend components, SQL schema, configuration, background jobs, dependencies and tests.
+3. Trace the full workflow from scan request to device discovery, database persistence, inventory display and scan history.
+4. Identify all dependencies on OpcTagManager, OPC UA, Kepware, Historian, Alarm and shared utilities. Explain how to isolate or replace each dependency.
+5. Identify the exact source files or code sections to copy, refactor or exclude. Do not assume filenames or table names; verify them in the actual source.
+6. Propose a standalone IpScan project structure, independent Python environment, configuration, application entry point and SQL Server schema. The proposed database name is IpScan; do not create it yet.
+7. Preserve existing scanner functionality in Phase 1. Avoid unnecessary framework changes or redesign.
+8. Prepare a future extension plan for IT/OT asset inventory: hostname, IP/MAC, Windows OS version/edition/build, device type, multiple interfaces, owner/team, station, purchase/lease information and Excel export. Separate discovered data from manually maintained asset metadata.
+9. Describe tests and acceptance criteria, including running IpScan without OpcTagManager or Kepware.
+
+Safety constraints:
+- Do not modify the existing OpcTagManager source code, configuration or database.
+- Do not restart production services or execute network scans.
+- Do not create or modify databases, execute migrations, or copy live inventory records yet.
+- Do not copy .git, .venv, real .env files, credentials or production logs into the new repository.
+- Do not commit or push anything during discovery.
+- Report actual evidence and limitations, and wait for approval before implementation.
+
+Deliver a discovery report containing the verified file inventory, API and SQL dependency map, extraction plan, proposed project tree, risks, test plan and exact next steps.
+```
+
+## 9. Current Status / Next Action
+
+- [x] Confirmed the project name `IpScan` to support both IT and OT.
+- [x] Identified the source project and LP2 server.
+- [x] Resolved Git Fetch/Maintenance issues and pulled source commit `cb43ae0`.
+- [x] OpcTagManager startup reconciliation succeeded after correcting legacy ownership.
+- [ ] Verify the latest Git status and produce a discovery report from the actual source code.
+- [ ] Confirm whether the new GitHub repository has already been created.
+- [ ] Confirm project structure, SQL database/schema, port, and runtime configuration.
+- [ ] Create the workspace and copy/extract Network Inventory.
+- [ ] Test the standalone application and push to the new repository.
+- [ ] Begin Phase 2 after Phase 1 passes.
+
+**Start a new chat:** Attach this document and say: “Continue the IpScan project from this handoff. Begin with read-only discovery of the Network Inventory module in OpcTagManager. Do not modify code or execute live network scans yet.”
+
+This document summarizes the discussion and Git/runtime evidence supplied by the user. It is not a direct inspection of the entire source repository. Scanner details, APIs, SQL schema, dependencies, and the new repository creation status must still be verified during discovery.
