@@ -33,7 +33,11 @@ OpcTagManager already includes an operational **OT Network Inventory** page. The
 - IpScan must run independently of OpcTagManager, Kepware, OPC UA, Historian, and Alarm Sound.
 - Use a separate Git repository, Python virtual environment, configuration, application port, and database.
 - Do not copy `.git`, `.venv`, real `.env` files, credentials, logs, or complete production datasets into the new repository.
-- Do not modify or move existing Network Inventory data without approval. If historical data is needed, prepare a separate import plan.
+- Reuse only relevant source code, functionality, UI components, and design patterns from OpcTagManager. Never connect to the OpcTagManager database for IpScan data extraction.
+- IpScan starts with a fresh database. Do not migrate, import, copy, synchronize, or otherwise transfer any OpcTagManager records, including network profiles/ranges, device inventory, IP/MAC addresses, classifications, manual information, scan history, or Kepware device information.
+- All IpScan application tables start empty. Users create new IP ranges in the IP Range Management tab, and IpScan inventory is generated only by future scans performed by IpScan.
+- The IEEE OUI CSV files under `D:\AI\IpScan\data` are approved reference data and may continue to be used; they are not legacy inventory records.
+- Do not modify, move, or migrate OpcTagManager data. The IpScan Phase 1.3 migration creates and validates only the IpScan schema; it is not a legacy data migration.
 
 ## 3. Latest Source Project Status
 
@@ -74,7 +78,7 @@ Ask GitHub Copilot to inspect the source code at `D:\AI\OpcTagManager` and produ
 |---|---|
 | Backend | Scanner engine, discovery, device identification, inventory services, API routes, validation, background tasks |
 | Frontend | OT Network Inventory tab, HTML/JS/CSS, scan controls, device list, profiles, history, API calls |
-| Database | Tables, columns, keys, indexes, SQL queries, initialization/migration scripts |
+| Database | Inspect source code and checked-in SQL files for tables, columns, keys, indexes, queries, and migrations; never connect to the OpcTagManager database |
 | Configuration | SQL connection, scan settings, timeouts, network profiles, paths, application settings |
 | Dependencies | Python packages, Windows commands, external executables, privileges |
 | Tests | Relevant scanner/API/database/UI tests and test fixtures |
@@ -147,7 +151,8 @@ These are future capabilities and are not required during Phase 1.
 - Do not perform aggressive port scanning, credential guessing, or PLC/OPC writes.
 - Do not restart OpcTagManager, Kepware, MSSQL, InfluxDB, or Alarm Sound for the IpScan project.
 - Do not execute SQL migrations against `OpcTagMgr` to create IpScan.
-- Database/login creation, historical data import, and live scanning require prior scope approval.
+- Never import or migrate historical records from OpcTagManager into IpScan; this is prohibited, not an approval-gated option.
+- Configure new ranges only through IpScan and populate its inventory only through future IpScan scans, after scan scope is approved.
 - Never commit real passwords to Git or expose them in reports.
 
 ## 8. GitHub Copilot Prompt — Start in a New Chat
@@ -180,8 +185,11 @@ Start with a read-only discovery phase only.
 
 Safety constraints:
 - Do not modify the existing OpcTagManager source code, configuration or database.
+- Reuse source code and UI patterns only; never connect to the OpcTagManager database or migrate/import/synchronize/copy its records into IpScan.
+- Start IpScan with empty application tables. Create ranges through IpScan's IP Range Management UI; populate inventory only through new IpScan scans. The existing IEEE OUI CSV files in IpScan/data remain approved reference data.
 - Do not restart production services or execute network scans.
-- Do not create or modify databases, execute migrations, or copy live inventory records yet.
+- Do not create or modify the OpcTagManager database or copy live inventory records.
+- An approved IpScan-only schema migration is not a legacy data migration and must not seed sample or production data.
 - Do not copy .git, .venv, real .env files, credentials or production logs into the new repository.
 - Do not commit or push anything during discovery.
 - Report actual evidence and limitations, and wait for approval before implementation.
@@ -193,15 +201,14 @@ Deliver a discovery report containing the verified file inventory, API and SQL d
 
 - [x] Confirmed the project name `IpScan` to support both IT and OT.
 - [x] Identified the source project and LP2 server.
-- [x] Resolved Git Fetch/Maintenance issues and pulled source commit `cb43ae0`.
-- [x] OpcTagManager startup reconciliation succeeded after correcting legacy ownership.
-- [ ] Verify the latest Git status and produce a discovery report from the actual source code.
-- [ ] Confirm whether the new GitHub repository has already been created.
-- [ ] Confirm project structure, SQL database/schema, port, and runtime configuration.
-- [ ] Create the workspace and copy/extract Network Inventory.
-- [ ] Test the standalone application and push to the new repository.
-- [ ] Begin Phase 2 after Phase 1 passes.
+- [x] Phase 1.1 source discovery and Phase 1.2 consolidated design reviewed and approved by the user.
+- [x] Phase 1.3 database foundation applied and verified; details are in [IpScan_Phase1_3_Database_Foundation_Report.md](IpScan_Phase1_3_Database_Foundation_Report.md).
+- [x] Confirmed fresh-database rule: no OpcTagManager records may be extracted, migrated, imported, synchronized, or copied; only source code/design patterns and IpScan's IEEE OUI reference CSVs may be reused.
+- [ ] Implement the approved Network Scanner and shared discovery workflow in the next phase.
+- [ ] Implement the four application views: Network Scanner, Computers, Other Devices, and IP Range Management.
+- [ ] Complete offline tests, then obtain explicit scan-scope approval before any live network scans.
+- [ ] Review standalone deployment and repository publication plans with the user before committing or pushing.
 
-**Start a new chat:** Attach this document and say: “Continue the IpScan project from this handoff. Begin with read-only discovery of the Network Inventory module in OpcTagManager. Do not modify code or execute live network scans yet.”
+**Resume note:** Phase 1.1 discovery and Phase 1.2 design are complete. Do not repeat project initialization or those phases. Continue from the remaining implementation checklist above and the Phase 1.3 report.
 
-This document summarizes the discussion and Git/runtime evidence supplied by the user. It is not a direct inspection of the entire source repository. Scanner details, APIs, SQL schema, dependencies, and the new repository creation status must still be verified during discovery.
+This document records the approved project direction and current handoff status. The Phase 1.3 report records the actual database implementation and verification evidence.
