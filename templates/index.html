@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>IpScan | Network Inventory</title>
+    <link rel="stylesheet" href="/static/app.css">
+    <script src="/static/network_inventory.js" defer></script>
+</head>
+<body>
+    <header class="app-header">
+        <div class="brand-lockup">
+            <p class="brand-kicker">IT / OT DISCOVERY</p>
+            <h1>IpScan</h1>
+        </div>
+        <div class="header-state"><span class="state-indicator"></span> Standalone inventory</div>
+    </header>
+    <nav class="view-tabs" role="tablist" aria-label="Inventory views">
+        <button class="view-tab active" type="button" role="tab" aria-selected="true" data-view="scanner">Network Scanner</button>
+        <button class="view-tab" type="button" role="tab" aria-selected="false" data-view="computers">Computers</button>
+        <button class="view-tab" type="button" role="tab" aria-selected="false" data-view="other-devices">Other Devices</button>
+        <button class="view-tab" type="button" role="tab" aria-selected="false" data-view="ranges">IP Range Management</button>
+    </nav>
+    <main>
+        <section class="view-panel" data-panel="scanner" aria-labelledby="scanner-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">DISCOVERY WORKSPACE</p>
+                    <h2 id="scanner-title">Network Scanner</h2>
+                </div>
+                <p id="oui-status" class="quiet-status" aria-live="polite">Loading IEEE reference data…</p>
+            </div>
+            <form id="scan-form" class="scan-toolbar">
+                <label for="scan-targets">IPv4 targets</label>
+                <textarea id="scan-targets" name="targets" rows="3" required aria-describedby="target-count"></textarea>
+                <span id="target-count" class="target-count">0 targets</span>
+                <button id="scan-submit" class="primary-button" type="submit">
+                    <span class="button-mark" aria-hidden="true">&#9654;</span> Start discovery
+                </button>
+            </form>
+            <div id="scan-message" class="message-line" role="status" aria-live="polite"></div>
+            <div id="scan-progress" class="progress-strip" role="status" aria-live="polite" hidden>
+                <div class="progress-label"><strong id="progress-phase">Ready</strong><span id="progress-count">0 / 0</span></div>
+                <progress id="progress-bar" max="1" value="0"></progress>
+                <div class="progress-detail"><span id="progress-current">No active target</span><span id="progress-reachable">0 reachable</span></div>
+            </div>
+            <div class="table-heading">
+                <h3>Latest observations</h3>
+                <span id="result-count" class="result-count">0</span>
+            </div>
+            <div class="inventory-table-scroll">
+                <table class="inventory-table" aria-label="Latest network observations">
+                    <thead><tr>
+                        <th>IP address</th><th>Reachability</th><th>Response</th><th>MAC address</th>
+                        <th>Hostname</th><th>Manufacturer</th><th>Classification</th>
+                    </tr></thead>
+                    <tbody id="inventory-rows"></tbody>
+                </table>
+                <div id="inventory-empty" class="empty-state">
+                    <span class="empty-index">01</span>
+                    <div><strong>No observations yet</strong><p>Results will appear here after a discovery run.</p></div>
+                </div>
+            </div>
+        </section>
+        <section class="view-panel placeholder-panel" data-panel="computers" hidden>
+            <p class="eyebrow">DEVICE VIEW</p><h2>Computers</h2><p>No computer observations yet.</p>
+        </section>
+        <section class="view-panel placeholder-panel" data-panel="other-devices" hidden>
+            <p class="eyebrow">DEVICE VIEW</p><h2>Other Devices</h2><p>No other-device observations yet.</p>
+        </section>
+        <section class="view-panel placeholder-panel" data-panel="ranges" hidden>
+            <p class="eyebrow">SCAN SCOPE</p><h2>IP Range Management</h2><p>Range configuration will be added in Phase 1.5.</p>
+        </section>
+    </main>
+    <footer><span>IpScan</span><span>Database: IpScan</span><span>Time zone: Asia/Bangkok</span></footer>
+</body>
+</html>

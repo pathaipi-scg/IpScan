@@ -1,6 +1,6 @@
 # IpScan — Project Handoff
 
-**Date:** 2 December 2026  
+**Date:** 2 December 2026
 **Purpose:** Use this document to start a new chat and begin developing IpScan without reviewing the entire OpcTagManager conversation.
 
 ## 1. Project Overview
@@ -203,12 +203,14 @@ Deliver a discovery report containing the verified file inventory, API and SQL d
 - [x] Identified the source project and LP2 server.
 - [x] Phase 1.1 source discovery and Phase 1.2 consolidated design reviewed and approved by the user.
 - [x] Phase 1.3 database foundation applied and verified; details are in [IpScan_Phase1_3_Database_Foundation_Report.md](IpScan_Phase1_3_Database_Foundation_Report.md).
+- [x] Phase 1.4 standalone network inventory foundation implemented and verified; details are in [IpScan_Phase1_4_Standalone_Network_Inventory_Report.md](IpScan_Phase1_4_Standalone_Network_Inventory_Report.md).
 - [x] Confirmed fresh-database rule: no OpcTagManager records may be extracted, migrated, imported, synchronized, or copied; only source code/design patterns and IpScan's IEEE OUI reference CSVs may be reused.
-- [ ] Implement the approved Network Scanner and shared discovery workflow in the next phase.
-- [ ] Implement the four application views: Network Scanner, Computers, Other Devices, and IP Range Management.
-- [ ] Complete offline tests, then obtain explicit scan-scope approval before any live network scans.
+- [ ] Phase 1.5: implement database-backed IP range management, approved scan-scope authorization, session/range orchestration, overlap handling, and persistence wiring. Wait for explicit approval before starting.
+- [ ] Phase 1.6: implement authorized Windows collection only for observations supported as COMPUTER by classification evidence.
+- [ ] Phase 1.7: complete the Computers and Other Devices result views.
+- [ ] Obtain explicit scan-scope approval before any live network scans.
 - [ ] Review standalone deployment and repository publication plans with the user before committing or pushing.
 
-**Resume note:** Phase 1.1 discovery and Phase 1.2 design are complete. Do not repeat project initialization or those phases. Continue from the remaining implementation checklist above and the Phase 1.3 report.
+**Resume note:** Phases 1.1 through 1.4 are complete. Do not repeat project initialization, discovery, design, or the database foundation. The next phase is 1.5, but wait for the user's approval before beginning it. The Phase 1.4 HTTP scan endpoint remains closed until IpScan scan-scope authorization is implemented. Keep all eight IpScan application tables empty until new IpScan range/session workflows are approved and used; never access or transfer OpcTagManager records.
 
-This document records the approved project direction and current handoff status. The Phase 1.3 report records the actual database implementation and verification evidence.
+This document records the approved project direction and current handoff status. The Phase 1.3 and Phase 1.4 reports record their implementation and verification evidence.
