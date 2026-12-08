@@ -14,7 +14,7 @@ This command is documented only; no persistent server was started for Phase 1.4 
 
 The Network Scanner accepts only active NetworkProfile IDs selected in the UI; it never accepts arbitrary target addresses from the browser. The server re-reads and locks the selected active profiles, expands their IPv4 intervals, enforces the target cap, creates one ScanSession and immutable ScanRangeExecution snapshots, then probes each unique IP once. Overlapping ranges retain all matching ObservationRange associations. Range edits do not rewrite historical snapshots, and referenced profiles should be deactivated rather than deleted.
 
-Live scanning is disabled by default. To explicitly enable it for an authorized environment, set the process environment variable `IPSCAN_ENABLE_LIVE_SCANS=true` before starting IpScan. Scan settings are process-environment-only and do not require editing `.env`:
+Live scanning is disabled by default. To explicitly enable it for an authorized environment, set the process environment variable `IPSCAN_ENABLE_LIVE_SCANS=true` before starting IpScan. Live-scan enablement and target/concurrency limits are process-environment-only. Hostname resolution reads `IPSCAN_RESOLVE_HOSTNAMES` from the process environment first, then the selected environment file:
 
 - `IPSCAN_MAX_TARGETS`: unique target limit, default `4096`, allowed `1` through `65536`.
 - `IPSCAN_MAX_CONCURRENCY`: simultaneous ICMP and hostname workers, default `8`, allowed `1` through `64`.
@@ -40,7 +40,7 @@ To apply only this additive migration after review, run `D:\AI\IpScan\.venv\Scri
 
 ## OUI Reference Data
 
-The offline loader uses `data\oui.csv` (MA-L), `data\mam.csv` (MA-M), and `data\oui36.csv` (MA-S), with longest-prefix lookup in MA-S, MA-M, MA-L order. Existing `OT_OUI_FILE` remains the MA-L fallback. Optional per-registry overrides are `OT_OUI_MAL_FILE`, `OT_OUI_MAM_FILE`, and `OT_OUI_MAS_FILE`. Environment variables take precedence over values read from the existing environment file. The approved Phase 1.6 `.env` cleanup preserves SQL and OUI entries while setting application defaults, hostname resolution off, and Windows collection off. Do not expose the environment file or its SQL values.
+The offline loader uses `data\oui.csv` (MA-L), `data\mam.csv` (MA-M), and `data\oui36.csv` (MA-S), with longest-prefix lookup in MA-S, MA-M, MA-L order. Existing `OT_OUI_FILE` remains the MA-L fallback. Optional per-registry overrides are `OT_OUI_MAL_FILE`, `OT_OUI_MAM_FILE`, and `OT_OUI_MAS_FILE`. Environment variables take precedence over values read from the selected environment file. Current local effective settings have hostname resolution enabled; live scanning remains disabled. Windows collection remains disabled because its enable flag is read from the process environment only. Do not expose the environment file or its SQL values.
 
 ## Tests
 

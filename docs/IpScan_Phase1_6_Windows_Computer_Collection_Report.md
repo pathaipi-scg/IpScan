@@ -8,13 +8,15 @@ Phase 1.6 adds default-off Windows inventory collection for observations with ap
 
 Windows collection uses CIM over WS-Man through `New-CimSession -Authentication Kerberos` and the current Windows process identity. The provider has no credential parameter, does not reuse SQL credentials, and does not prompt, retry credentials, change target configuration, or enable remote services. The target must be an authorized Windows computer with administrator-provisioned WinRM/CIM, suitable firewall and domain/Kerberos trust, a usable Kerberos SPN for the target identity, and narrowly scoped read permissions. No such remote prerequisite was tested against a target.
 
-Live network scans remain disabled. Windows collection is explicitly disabled in the local IpScan environment. No live probes or remote authentication were performed, and no synthetic or permanent inventory rows were inserted. OpcTagManager source, configuration, and database were not accessed.
+At the time Phase 1.6 was implemented, live network scans and Windows collection were effectively disabled in the local IpScan environment. The local environment file has since changed: current hostname resolution is enabled, while Windows collection remains effectively disabled because its enable flag is read from the process environment only. Live scanning remains disabled. No live probes or remote authentication were performed for Phase 1.6, and no synthetic or permanent inventory rows were inserted. OpcTagManager source, configuration, and database were not accessed.
 
 ## Configuration and Environment
 
 `app/config.py` loads and validates the effective host, port, timezone, and log level. The project environment specifies `APP_HOST=0.0.0.0`, `APP_PORT=1864`, `APP_TIMEZONE=Asia/Bangkok`, and `LOG_LEVEL=INFO`; `tzdata` is included for IANA timezone support on Windows. The `.env` cleanup removed inherited, unused IpScan entries while preserving the SQL and OUI lines. Their protected-line hash check matched before and after the edit; secret values are intentionally not reproduced here.
 
-The hostname resolver is controlled by `IPSCAN_RESOLVE_HOSTNAMES` and defaults off. Windows collection is controlled by `IPSCAN_ENABLE_WINDOWS_COLLECTION` and defaults off. Its configured/default limits are four concurrent targets (allowed 1-16) and a 15-second timeout per target (allowed 1-60 seconds). Live scan controls remain disabled and separately controlled by the process environment. No setting enables Windows collection as a side effect of enabling scanning.
+The hostname resolver defaults off in code and reads `IPSCAN_RESOLVE_HOSTNAMES` from the environment file unless overridden by the process environment. Windows collection is controlled by the process-environment-only `IPSCAN_ENABLE_WINDOWS_COLLECTION` flag. Its configured/default limits are four concurrent targets (allowed 1-16) and a 15-second timeout per target (allowed 1-60 seconds). Live scan controls remain disabled and separately controlled by the process environment. No setting enables Windows collection as a side effect of enabling scanning.
+
+Phase 1.8 rechecked the current effective local configuration without changing `.env`: hostname resolution is enabled, live scanning is disabled, and Windows collection is disabled because its process-environment enable flag is absent. Treat the preceding Phase 1.6 configuration description as historical; do not expose the environment file or its SQL values.
 
 ## Eligibility and Collection Behavior
 

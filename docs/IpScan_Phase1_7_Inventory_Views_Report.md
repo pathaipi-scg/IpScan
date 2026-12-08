@@ -1,7 +1,7 @@
 # IpScan Phase 1.7 - Inventory Views and Operator Classification
 
 **Date:** 8 December 2026
-**Status:** Implemented and verified offline; changes are local, unstaged, uncommitted, and unpushed. Phase 1.8 has not started.
+**Status:** Implemented, verified offline, committed, and pushed to `origin/main` as `281e235f138f1b3f16529b92daa3583fd7176b3c`. Phase 1.8 integration testing is documented separately and is not part of this Phase 1.7 commit.
 
 ## Scope and Safety
 
@@ -72,8 +72,8 @@ The project interpreter used was `D:\AI\IpScan\.venv\Scripts\python.exe`. The pa
 
 Implementation changes are in `app/db/repository.py`, `app/main.py`, `templates/index.html`, `static/network_inventory.js`, `static/inventory_view.js`, and `static/app.css`, with offline tests in `tests/test_repository.py`, `tests/test_app.py`, and `tests/test_inventory_view.js`. This report and the project handoff document the phase and its verification.
 
-Phase 1.6 was committed and pushed to `origin/main` as `ef86bd9a108cfb1950bfb490d404e244f03b40a0` (`feat: implement authorized Windows computer inventory collection`). Phase 1.7 changes are unstaged and uncommitted; they have not been pushed. No Phase 1.8 work has begun.
+Phase 1.6 was committed and pushed to `origin/main` as `ef86bd9a108cfb1950bfb490d404e244f03b40a0` (`feat: implement authorized Windows computer inventory collection`). Phase 1.7 was committed and pushed to `origin/main` as `281e235f138f1b3f16529b92daa3583fd7176b3c` (`feat: complete computer and non-computer inventory views and classification workflow`). Phase 1.8 testing and its follow-up progress recovery fix are documented in the separate Phase 1.8 integration report.
 
 ## Remaining Approval Boundaries
 
-Before enabling live scans, obtain explicit authorized target scope. Before enabling Windows collection, confirm target prerequisites and deployment caller restrictions. The application still needs an approved caller authorization boundary before APIs are exposed beyond a trusted isolated management network. A schema change to associate interfaces with individual collection attempts requires separate approval. These items are not Phase 1.7 blockers for the offline UI and query work, and no Phase 1.8 implementation was started.
+Before enabling live scans, obtain explicit authorized target scope. Before enabling Windows collection, confirm target prerequisites and deployment caller restrictions. The application still needs an approved caller authorization boundary before APIs are exposed beyond a trusted isolated management network. A schema change to associate interfaces with individual collection attempts requires separate approval. Phase 1.8 has completed offline testing; see the Phase 1.8 integration report for remaining boundaries.

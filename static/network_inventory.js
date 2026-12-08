@@ -323,7 +323,7 @@
     async function readProgress() {
         try {
             const response = await fetch("/api/discovery/progress", {cache: "no-store"});
-            if (!response.ok) return;
+            if (!response.ok) return false;
             const data = await response.json();
             const status = String(data.status || "idle").toUpperCase();
             progress.hidden = status === "IDLE";
@@ -334,8 +334,10 @@
             document.getElementById("progress-current").textContent = data.session_id ? `Session ${data.session_id}` : "No active session";
             document.getElementById("progress-reachable").textContent = `${data.discovered_count || 0} discovered`;
             renderRangeProgress(data.ranges);
+            return status === "RUNNING";
         } catch (_) {
             document.getElementById("scan-message").textContent = "Progress is temporarily unavailable.";
+            return false;
         }
     }
 
@@ -724,6 +726,14 @@
         }
     }
 
+    async function monitorPersistedProgress() {
+        let running = await readProgress();
+        while (running && !busy) {
+            await new Promise(resolve => setTimeout(resolve, 750));
+            running = await readProgress();
+        }
+    }
+
     form.addEventListener("submit", async event => {
         event.preventDefault();
         const mode = scanMode.value;
@@ -791,7 +801,7 @@
         });
 
     void loadRanges();
-    void readProgress();
+    void monitorPersistedProgress();
 
     fetch("/api/oui", {cache: "no-store"})
         .then(response => response.json())
