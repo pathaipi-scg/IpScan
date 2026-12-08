@@ -63,7 +63,8 @@ def test_standalone_application_imports_and_has_expected_runtime_settings():
     paths = {route.path for route in app.routes}
     assert {
         "/", "/api/health", "/api/oui", "/api/ranges", "/api/discovery/config",
-        "/api/discovery/progress", "/api/discovery/scan",
+        "/api/discovery/progress", "/api/discovery/scan", "/api/windows-collection/config",
+        "/api/windows-collection", "/api/windows-collection/{observation_id}/history",
     } <= paths
 
 
@@ -170,7 +171,21 @@ def test_enabled_test_scan_uses_only_database_selected_range_ids():
 
 def test_health_route_does_not_open_database_or_start_discovery():
     route = next(route for route in app.routes if route.path == "/api/health")
-    assert route.endpoint() == {"status": "ok", "application": "IpScan", "phase": "1.5"}
+    assert route.endpoint() == {"status": "ok", "application": "IpScan", "phase": "1.6"}
+
+
+def test_windows_collection_api_is_off_by_default_and_accepts_only_observation_ids():
+    from app.main import WindowsCollectionRequest
+
+    repository = ApiScanRepository()
+    application = create_app(repository=repository)
+    config_route = next(route for route in application.routes if route.path == "/api/windows-collection/config")
+    config = config_route.endpoint(SimpleNamespace(app=application))
+    assert config["enabled"] is False
+    assert config["transport"] == "CIM over WS-Man with Kerberos process identity"
+
+    with pytest.raises(ValidationError):
+        WindowsCollectionRequest(observation_id=10, classification_evidence_id=5, ip_address="192.168.10.1")
 
 
 def test_range_api_validates_before_saving_and_supports_soft_deactivation():

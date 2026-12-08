@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import dotenv_values
 
@@ -32,6 +33,14 @@ class Settings:
     @property
     def sql_endpoint(self) -> str:
         return f"{self.sql_server},{self.sql_port}"
+
+
+@dataclass(frozen=True)
+class ApplicationSettings:
+    host: str
+    port: int
+    timezone: str
+    log_level: str
 
 
 def resolve_env_file(env_file: str | Path | None = None) -> Path:
@@ -67,14 +76,22 @@ def _boolean(values: Mapping[str, str | None], name: str) -> bool:
     raise ConfigurationError(f"Configuration {name} must be true or false")
 
 
+def load_environment_values(
+    env_file: str | Path | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, str | None]:
+    values: dict[str, str | None] = dict(dotenv_values(resolve_env_file(env_file)))
+    values.update(os.environ if environ is None else environ)
+    return values
+
+
 def load_settings(
     env_file: str | Path | None = None,
     *,
     environ: Mapping[str, str] | None = None,
 ) -> Settings:
-    path = resolve_env_file(env_file)
-    values: dict[str, str | None] = dict(dotenv_values(path))
-    values.update(os.environ if environ is None else environ)
+    values = load_environment_values(env_file, environ=environ)
 
     try:
         port = int(_required(values, "SQL_PORT"))
@@ -109,3 +126,34 @@ def load_settings(
         sql_trust_server_certificate=_boolean(values, "SQL_TRUST_SERVER_CERTIFICATE"),
         sql_connect_timeout=timeout,
     )
+
+
+def load_application_settings(
+    env_file: str | Path | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> ApplicationSettings:
+    values = load_environment_values(env_file, environ=environ)
+
+    host = (values.get("APP_HOST") or "0.0.0.0").strip()
+    if not host:
+        raise ConfigurationError("Configuration APP_HOST must not be empty")
+
+    try:
+        port = int(values.get("APP_PORT") or "1864")
+    except ValueError as exc:
+        raise ConfigurationError("Configuration APP_PORT must be an integer") from exc
+    if not 1 <= port <= 65535:
+        raise ConfigurationError("Configuration APP_PORT must be between 1 and 65535")
+
+    timezone_name = (values.get("APP_TIMEZONE") or "Asia/Bangkok").strip()
+    try:
+        ZoneInfo(timezone_name)
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise ConfigurationError("Configuration APP_TIMEZONE must name a supported time zone") from exc
+
+    log_level = (values.get("LOG_LEVEL") or "INFO").strip().upper()
+    if log_level not in {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"}:
+        raise ConfigurationError("Configuration LOG_LEVEL must be a standard logging level")
+
+    return ApplicationSettings(host, port, timezone_name, log_level)

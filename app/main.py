@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Literal
 
@@ -9,18 +10,28 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
+from app.config import load_application_settings
 from app.db.repository import SqlServerDiscoveryRepository
 from app.services.discovery import (
     DiscoveryError,
     NetworkDiscoveryService,
 )
 from app.services.orchestration import ScanOrchestrator, ScanRuntimeConfig
+from app.services.windows_cim import WindowsCimProvider
+from app.services.windows_collection import (
+    WindowsCollectionConfig,
+    WindowsCollectionService,
+    WindowsCollectionStatus,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-APP_HOST = "0.0.0.0"
-APP_PORT = 1864
-APP_TIMEZONE_NAME = "Asia/Bangkok"
+APPLICATION_SETTINGS = load_application_settings()
+APP_HOST = APPLICATION_SETTINGS.host
+APP_PORT = APPLICATION_SETTINGS.port
+APP_TIMEZONE_NAME = APPLICATION_SETTINGS.timezone
+LOG_LEVEL = APPLICATION_SETTINGS.log_level
+logging.basicConfig(level=getattr(logging, LOG_LEVEL))
 
 
 class NetworkProfileRequest(BaseModel):
@@ -42,6 +53,13 @@ class ScanRequest(BaseModel):
     range_ids: list[StrictInt] = Field(default_factory=list, max_length=256)
 
 
+class WindowsCollectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    observation_id: StrictInt = Field(gt=0)
+    classification_evidence_id: StrictInt = Field(gt=0)
+
+
 def create_app(
     discovery: NetworkDiscoveryService | None = None,
     repository: SqlServerDiscoveryRepository | None = None,
@@ -54,12 +72,19 @@ def create_app(
     application.state.discovery = discovery or NetworkDiscoveryService(
         max_targets=config.max_targets,
         max_concurrency=config.max_concurrency,
+        resolve_hostnames=config.resolve_hostnames,
     )
     application.state.repository = repository or SqlServerDiscoveryRepository()
     application.state.orchestrator = ScanOrchestrator(
         application.state.repository,
         application.state.discovery,
         config=config,
+    )
+    application.state.windows_collection_config = WindowsCollectionConfig.from_environment()
+    application.state.windows_collection = WindowsCollectionService(
+        application.state.repository,
+        WindowsCimProvider(),
+        config=application.state.windows_collection_config,
     )
 
     @application.get("/", response_class=HTMLResponse)
@@ -68,7 +93,7 @@ def create_app(
 
     @application.get("/api/health")
     def health():
-        return {"status": "ok", "application": "IpScan", "phase": "1.5"}
+        return {"status": "ok", "application": "IpScan", "phase": "1.6"}
 
     @application.get("/api/ranges")
     def list_ranges(request: Request, include_inactive: bool = False):
@@ -127,7 +152,41 @@ def create_app(
             "live_scans_enabled": config.live_scans_enabled,
             "max_targets": config.max_targets,
             "max_concurrency": config.max_concurrency,
+            "resolve_hostnames": config.resolve_hostnames,
         }
+
+    @application.get("/api/windows-collection/config")
+    def windows_collection_config(request: Request):
+        config = request.app.state.windows_collection_config
+        return {
+            "enabled": config.enabled,
+            "max_concurrency": config.max_concurrency,
+            "timeout_seconds": config.timeout_seconds,
+            "transport": "CIM over WS-Man with Kerberos process identity",
+        }
+
+    @application.post("/api/windows-collection")
+    def collect_windows(payload: WindowsCollectionRequest, request: Request):
+        try:
+            outcome = request.app.state.windows_collection.collect(
+                payload.observation_id,
+                payload.classification_evidence_id,
+            )
+        except (ValueError, PermissionError, LookupError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "status": outcome.status.value,
+            "attempt_id": outcome.attempt_id,
+            "error_message": outcome.error_message,
+            "data": outcome.data,
+        }
+
+    @application.get("/api/windows-collection/{observation_id}/history")
+    def windows_collection_history(observation_id: int, request: Request):
+        try:
+            return request.app.state.repository.windows_collection_history(observation_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @application.post("/api/discovery/scan")
     def scan(payload: ScanRequest, request: Request):

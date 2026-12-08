@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from app.config import ConfigurationError, Settings, load_settings
+from app.config import ConfigurationError, Settings, load_application_settings, load_settings
 from app.db.connection import (
     DatabaseDriverError,
     DatabaseTargetError,
@@ -59,6 +59,49 @@ def test_load_settings_uses_python_dotenv_quoted_values(tmp_path):
     assert settings.sql_port == 1833
     assert settings.sql_password == "synthetic; pass # value"
     assert settings.sql_database == "IpScan"
+
+
+def test_load_application_settings_reads_validated_environment_values(tmp_path):
+    env_file = write_env(tmp_path)
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8")
+        + "\nAPP_HOST=0.0.0.0\nAPP_PORT=1864\nAPP_TIMEZONE=Asia/Bangkok\nLOG_LEVEL=debug\n",
+        encoding="utf-8",
+    )
+
+    settings = load_application_settings(env_file, environ={})
+
+    assert (settings.host, settings.port, settings.timezone, settings.log_level) == (
+        "0.0.0.0", 1864, "Asia/Bangkok", "DEBUG"
+    )
+
+
+def test_process_environment_overrides_file_application_settings(tmp_path):
+    env_file = write_env(tmp_path)
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8") + "\nAPP_HOST=127.0.0.1\nAPP_PORT=9000\n",
+        encoding="utf-8",
+    )
+
+    settings = load_application_settings(env_file, environ={"APP_HOST": "0.0.0.0", "APP_PORT": "1864"})
+
+    assert (settings.host, settings.port) == ("0.0.0.0", 1864)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("APP_PORT", "70000", "APP_PORT"),
+        ("APP_TIMEZONE", "Not/AZone", "APP_TIMEZONE"),
+        ("LOG_LEVEL", "TRACE", "LOG_LEVEL"),
+    ],
+)
+def test_load_application_settings_rejects_invalid_values(tmp_path, key, value, message):
+    env_file = write_env(tmp_path)
+    env_file.write_text(env_file.read_text(encoding="utf-8") + f"\n{key}={value}\n", encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match=message):
+        load_application_settings(env_file, environ={})
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "not-a-port"])

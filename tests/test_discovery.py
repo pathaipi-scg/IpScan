@@ -144,6 +144,27 @@ def test_hostname_resolution_uses_the_same_concurrency_bound():
     assert all(item["hostname"].endswith(".example.test") for item in observations)
 
 
+def test_hostname_resolution_can_be_disabled_without_calling_provider():
+    class ForbiddenHostnames:
+        def resolve(self, _address):
+            pytest.fail("Hostname provider must not run when disabled")
+
+    class NoNeighbors:
+        def resolve(self, _addresses):
+            return {}
+
+    service = NetworkDiscoveryService(
+        ping=lambda _address: PingResult(True, 1.0),
+        neighbors=NoNeighbors(),
+        hostnames=ForbiddenHostnames(),
+        resolve_hostnames=False,
+    )
+
+    observation = service.scan(["192.168.10.1"])["observations"][0]
+
+    assert observation["hostname"] is None
+
+
 def test_mocked_icmp_mac_hostname_oui_and_unknown_reachability(tmp_path):
     ping_calls = []
     hostname_calls = []

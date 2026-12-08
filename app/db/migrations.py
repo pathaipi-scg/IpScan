@@ -14,6 +14,9 @@ from app.db.connection import (
 EXPECTED_INSTANCE = "SQLEXPRESS2025"
 EXPECTED_PORT = 1833
 MIGRATION_FILE = Path(__file__).resolve().parents[2] / "sql" / "migrations" / "001_initial_schema.sql"
+COMPUTER_NAME_MIGRATION_FILE = Path(__file__).resolve().parents[2] / "sql" / "migrations" / "002_verified_computer_name.sql"
+COMPUTER_NAME_ROLLBACK_FILE = Path(__file__).resolve().parents[2] / "sql" / "migrations" / "002_verified_computer_name_rollback.sql"
+APPROVED_ADDITIVE_COLUMNS = {"WindowsCollectionAttempt": {"ComputerName"}}
 
 EXPECTED_COLUMNS = {
     "NetworkProfile": {
@@ -184,8 +187,19 @@ def validate_initial_schema(
             f"dbo.{table_name}",
         )
         actual_columns = {row[0] for row in _rows(cursor)}
-        if actual_columns != expected_columns:
+        permitted_columns = expected_columns | APPROVED_ADDITIVE_COLUMNS.get(table_name, set())
+        if not expected_columns.issubset(actual_columns) or not actual_columns.issubset(permitted_columns):
             raise MigrationError(f"Schema mismatch detected in dbo.{table_name} columns.")
+        if "ComputerName" in actual_columns:
+            cursor.execute(
+                """SELECT ty.name, c.max_length, c.is_nullable, c.is_identity
+                   FROM sys.columns AS c JOIN sys.types AS ty ON ty.user_type_id=c.user_type_id
+                   WHERE c.object_id=OBJECT_ID(?) AND c.name=N'ComputerName'""",
+                f"dbo.{table_name}",
+            )
+            computer_name = cursor.fetchone()
+            if computer_name is None or tuple(computer_name) != ("nvarchar", 1024, True, False):
+                raise MigrationError("Schema mismatch detected in dbo.WindowsCollectionAttempt.ComputerName.")
 
         cursor.execute(
             """SELECT ty.name, c.max_length, c.is_nullable, c.is_identity,
@@ -370,6 +384,7 @@ def run_initial_schema(settings=None, migration_file: Path = MIGRATION_FILE) -> 
 
             cursor.execute(migration_sql)
             connection.commit()
+            run_computer_name_migration(settings=settings, connection=connection)
             schema = validate_initial_schema(cursor)
             cursor.execute(
                 "SELECT t.name, SUM(p.rows) FROM sys.tables AS t "
@@ -389,6 +404,7 @@ def run_initial_schema(settings=None, migration_file: Path = MIGRATION_FILE) -> 
                 "index_count": schema["index_count"],
                 "row_counts": row_counts,
                 "created": not existing_tables,
+                "computer_name_migration": "002_verified_computer_name.sql",
             }
         except Exception:
             connection.rollback()
@@ -397,10 +413,59 @@ def run_initial_schema(settings=None, migration_file: Path = MIGRATION_FILE) -> 
             cursor.close()
 
 
+def run_computer_name_migration(settings=None, *, connection=None) -> None:
+    settings = settings or load_settings(PROJECT_ENV_FILE)
+    migration_sql = COMPUTER_NAME_MIGRATION_FILE.read_text(encoding="utf-8")
+    if connection is None:
+        with database_connection(settings) as guarded_connection:
+            identity = verify_database_target(guarded_connection, settings)
+            if identity["instance_name"].casefold() != EXPECTED_INSTANCE.casefold():
+                raise DatabaseTargetError("Refusing migration: SQL Server instance must be SQLEXPRESS2025.")
+            if identity["tcp_port"] != EXPECTED_PORT:
+                raise DatabaseTargetError("Refusing migration: SQL Server TCP port must be 1833.")
+            cursor = guarded_connection.cursor()
+            try:
+                validate_initial_schema(cursor)
+            finally:
+                cursor.close()
+            _execute_computer_name_migration(guarded_connection, migration_sql)
+            cursor = guarded_connection.cursor()
+            try:
+                validate_initial_schema(cursor)
+            finally:
+                cursor.close()
+    else:
+        _execute_computer_name_migration(connection, migration_sql)
+
+
+def _execute_computer_name_migration(connection, migration_sql: str) -> None:
+    cursor = connection.cursor()
+    try:
+        cursor.execute(migration_sql)
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
 def main() -> None:
+    import argparse
     import json
 
-    print(json.dumps(run_initial_schema(), sort_keys=True))
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--computer-name-only",
+        action="store_true",
+        help="Apply and verify only migration 002_verified_computer_name.sql.",
+    )
+    args = parser.parse_args()
+    if args.computer_name_only:
+        run_computer_name_migration()
+        print(json.dumps({"migration": "002_verified_computer_name.sql", "status": "verified"}, sort_keys=True))
+    else:
+        print(json.dumps(run_initial_schema(), sort_keys=True))
 
 
 if __name__ == "__main__":

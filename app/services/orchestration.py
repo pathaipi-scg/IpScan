@@ -5,6 +5,7 @@ import os
 from threading import Lock
 from typing import Any, Mapping, Protocol, Sequence
 
+from app.config import PROJECT_ENV_FILE, load_environment_values
 from app.services.discovery import (
     DEFAULT_MAX_CONCURRENCY,
     DiscoveryError,
@@ -19,6 +20,7 @@ MAX_SCAN_TARGET_LIMIT = 65536
 LIVE_SCAN_ENVIRONMENT_VARIABLE = "IPSCAN_ENABLE_LIVE_SCANS"
 TARGET_LIMIT_ENVIRONMENT_VARIABLE = "IPSCAN_MAX_TARGETS"
 CONCURRENCY_ENVIRONMENT_VARIABLE = "IPSCAN_MAX_CONCURRENCY"
+HOSTNAME_RESOLUTION_ENVIRONMENT_VARIABLE = "IPSCAN_RESOLVE_HOSTNAMES"
 
 
 class ScanRepository(Protocol):
@@ -56,11 +58,19 @@ class ScanRuntimeConfig:
     live_scans_enabled: bool = False
     max_targets: int = DEFAULT_SCAN_TARGET_LIMIT
     max_concurrency: int = DEFAULT_MAX_CONCURRENCY
+    resolve_hostnames: bool = False
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str] | None = None) -> ScanRuntimeConfig:
         values = os.environ if environ is None else environ
+        file_values = load_environment_values(PROJECT_ENV_FILE, environ={}) if environ is None else values
         enabled = str(values.get(LIVE_SCAN_ENVIRONMENT_VARIABLE, "false")).strip().casefold()
+        resolve_hostnames = str(
+            values.get(
+                HOSTNAME_RESOLUTION_ENVIRONMENT_VARIABLE,
+                file_values.get(HOSTNAME_RESOLUTION_ENVIRONMENT_VARIABLE, "false"),
+            )
+        ).strip().casefold()
         max_targets = _bounded_integer(
             values.get(TARGET_LIMIT_ENVIRONMENT_VARIABLE),
             default=DEFAULT_SCAN_TARGET_LIMIT,
@@ -75,7 +85,12 @@ class ScanRuntimeConfig:
             maximum=64,
             setting=CONCURRENCY_ENVIRONMENT_VARIABLE,
         )
-        return cls(enabled in {"1", "true", "yes"}, max_targets, max_concurrency)
+        return cls(
+            enabled in {"1", "true", "yes"},
+            max_targets,
+            max_concurrency,
+            resolve_hostnames in {"1", "true", "yes"},
+        )
 
 
 def _bounded_integer(
@@ -268,6 +283,7 @@ __all__ = [
     "LIVE_SCAN_ENVIRONMENT_VARIABLE",
     "TARGET_LIMIT_ENVIRONMENT_VARIABLE",
     "CONCURRENCY_ENVIRONMENT_VARIABLE",
+    "HOSTNAME_RESOLUTION_ENVIRONMENT_VARIABLE",
     "ScanOrchestrator",
     "ScanRuntimeConfig",
     "validate_network_profile",

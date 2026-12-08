@@ -10,7 +10,9 @@ import subprocess
 from threading import Lock
 from time import monotonic
 from typing import Callable, Iterable, Mapping, Protocol
+from zoneinfo import ZoneInfo
 
+from app.config import load_application_settings
 from app.services.classification import (
     ClassificationEvidence,
     DeviceClassification,
@@ -19,7 +21,7 @@ from app.services.classification import (
 from app.services.oui import OUIDatabase, load_oui_files, lookup_oui, normalize_mac
 
 
-APP_TIMEZONE = timezone(timedelta(hours=7), name="Asia/Bangkok")
+APP_TIMEZONE = ZoneInfo(load_application_settings().timezone)
 DEFAULT_MAX_TARGETS = 65536
 DEFAULT_MAX_CONCURRENCY = 8
 PING_TIMEOUT_SECONDS = 2.5
@@ -327,6 +329,7 @@ class NetworkDiscoveryService:
         oui: OUIDatabase | None = None,
         max_targets: int = DEFAULT_MAX_TARGETS,
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+        resolve_hostnames: bool = True,
     ):
         if not 1 <= max_concurrency <= 64:
             raise DiscoveryError("Probe concurrency must be between 1 and 64 workers.")
@@ -336,6 +339,7 @@ class NetworkDiscoveryService:
         self.oui = oui or load_oui_files()
         self.max_targets = max_targets
         self.max_concurrency = max_concurrency
+        self.resolve_hostnames = resolve_hostnames
         self._lock = Lock()
         self._progress_lock = Lock()
         self._progress: dict[str, object] = {"status": "idle"}
@@ -410,7 +414,7 @@ class NetworkDiscoveryService:
 
             reachable_addresses = [address for address in addresses if pings[address].reachable]
             hostnames: dict[str, str | None] = {}
-            if reachable_addresses:
+            if reachable_addresses and self.resolve_hostnames:
                 with ThreadPoolExecutor(
                     max_workers=min(self.max_concurrency, len(reachable_addresses)),
                     thread_name_prefix="ipscan-hostname",

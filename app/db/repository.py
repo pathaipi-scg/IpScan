@@ -12,6 +12,12 @@ from app.services.discovery import (
     combine_target_ranges,
     expand_ipv4_range,
 )
+from app.services.windows_collection import (
+    NetworkInterfaceData,
+    WindowsCollectionStatus,
+    WindowsComputerData,
+    eligible_computer_observation,
+)
 
 
 class DiscoveryRepository(Protocol):
@@ -533,3 +539,240 @@ class SqlServerDiscoveryRepository:
                 }
             finally:
                 cursor.close()
+
+    def get_windows_collection_subject(
+        self,
+        observation_id: int,
+        classification_evidence_id: int,
+    ) -> dict[str, Any] | None:
+        with self.connection_factory() as connection:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    """SELECT o.id, o.IPAddress, o.DeviceClassification,
+                              e.id, e.Classification, e.EvidenceSource, e.Method, e.EvidenceDetail
+                       FROM dbo.DeviceObservation AS o
+                       JOIN dbo.DeviceClassificationEvidence AS e
+                         ON e.DeviceObservationID=o.id
+                       WHERE o.id=? AND e.id=?""",
+                    observation_id,
+                    classification_evidence_id,
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    return None
+                observation = {
+                    "observation_id": int(row[0]),
+                    "ip_address": row[1],
+                    "classification": row[2],
+                }
+                evidence = {
+                    "id": int(row[3]),
+                    "observation_id": int(row[0]),
+                    "classification": row[4],
+                    "source": row[5],
+                    "method": row[6],
+                    "detail": row[7],
+                }
+                return {"observation": observation, "evidence": evidence}
+            finally:
+                cursor.close()
+
+    def persist_windows_collection(
+        self,
+        observation_id: int,
+        classification_evidence_id: int,
+        status: WindowsCollectionStatus,
+        data: WindowsComputerData | None,
+        *,
+        started_at: datetime | None,
+        completed_at: datetime,
+        error_message: str | None,
+    ) -> int:
+        if status not in set(WindowsCollectionStatus):
+            raise ValueError("Invalid Windows collection status.")
+        started_value = started_at.isoformat(sep=" ") if started_at else None
+        completed_value = completed_at.isoformat(sep=" ")
+        with self.connection_factory() as connection:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
+                )
+                cursor.execute(
+                    """SELECT o.DeviceClassification, e.Classification, e.EvidenceSource,
+                              e.Method, e.EvidenceDetail, e.DeviceObservationID, o.ScanSessionID
+                       FROM dbo.DeviceObservation AS o WITH (UPDLOCK, HOLDLOCK)
+                       JOIN dbo.DeviceClassificationEvidence AS e WITH (UPDLOCK, HOLDLOCK)
+                         ON e.DeviceObservationID=o.id
+                       WHERE o.id=? AND e.id=?""",
+                    observation_id,
+                    classification_evidence_id,
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise LookupError("Computer classification evidence was not found for the observation.")
+                subject = {
+                    "observation": {"observation_id": observation_id, "classification": row[0]},
+                    "evidence": {
+                        "observation_id": int(row[5]),
+                        "classification": row[1],
+                        "source": row[2],
+                        "method": row[3],
+                        "detail": row[4],
+                    },
+                }
+                if not eligible_computer_observation(subject["observation"], subject["evidence"]):
+                    raise PermissionError("Windows collection requires current COMPUTER classification evidence.")
+
+                values = data or WindowsComputerData()
+                cursor.execute(
+                    """INSERT INTO dbo.WindowsCollectionAttempt
+                           (DeviceObservationID, ClassificationEvidenceID, EligibilityClassification,
+                            CollectionStatus, CollectionMethod, StartedAt, CompletedAt, WindowsProductName,
+                            Edition, ReleaseVersion, BuildNumber, Architecture, ClientServerClassification,
+                            ComputerManufacturer, ComputerModel, SerialNumber, CPU, RAMBytes, BIOS,
+                            DomainOrWorkgroup, InstallationDate, LastBootTime, ComputerName, ErrorMessage)
+                       OUTPUT INSERTED.id
+                       VALUES (?, ?, 'COMPUTER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    observation_id,
+                    classification_evidence_id,
+                    status.value,
+                    "windows_cim_wsman_kerberos_read_only",
+                    started_value,
+                    completed_value,
+                    values.windows_product_name,
+                    values.edition,
+                    values.release_version,
+                    values.build_number,
+                    values.architecture,
+                    values.client_server_classification,
+                    values.manufacturer,
+                    values.model,
+                    values.serial_number,
+                    values.cpu,
+                    values.ram_bytes,
+                    json.dumps(values.bios, ensure_ascii=False, default=str) if values.bios else None,
+                    values.domain_or_workgroup,
+                    values.installation_date.isoformat(sep=" ") if values.installation_date else None,
+                    values.last_boot_time.isoformat(sep=" ") if values.last_boot_time else None,
+                    values.computer_name,
+                    error_message,
+                )
+                inserted = cursor.fetchone()
+                if inserted is None:
+                    raise RuntimeError("SQL Server did not return the collection attempt id.")
+                attempt_id = int(inserted[0])
+
+                if status in {WindowsCollectionStatus.SUCCESS, WindowsCollectionStatus.PARTIAL}:
+                    session_id = int(row[6])
+                    for interface in values.interfaces:
+                        self._insert_interface_observation(
+                            cursor,
+                            observation_id,
+                            session_id,
+                            interface,
+                            status,
+                        )
+                connection.commit()
+                return attempt_id
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                cursor.close()
+
+    @staticmethod
+    def _insert_interface_observation(
+        cursor: Any,
+        observation_id: int,
+        scan_session_id: int,
+        interface: NetworkInterfaceData,
+        status: WindowsCollectionStatus,
+    ) -> None:
+        addresses: tuple[tuple[str | None, str | None], ...] = tuple(
+            (address, None) for address in interface.ipv4_addresses
+        ) or ((None, None),)
+        for ipv4, _ in addresses:
+            evidence = {
+                "ipv6_addresses": interface.ipv6_addresses,
+                "interface_status": interface.status,
+                "collection_status": status.value,
+            }
+            cursor.execute(
+                """IF NOT EXISTS (
+                       SELECT 1 FROM dbo.ComputerInterfaceObservation WITH (UPDLOCK, HOLDLOCK)
+                       WHERE DeviceObservationID=? AND ScanSessionID=? AND AdapterName=?
+                         AND ((IPAddress=?) OR (IPAddress IS NULL AND ? IS NULL))
+                         AND ((MACAddress=?) OR (MACAddress IS NULL AND ? IS NULL))
+                   )
+                   INSERT INTO dbo.ComputerInterfaceObservation
+                       (DeviceObservationID, ScanSessionID, AdapterName, InterfaceDescription,
+                        IPAddress, MACAddress, CollectionMethod, ObservedAt, Evidence)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, GETDATE(), ?)""",
+                observation_id,
+                scan_session_id,
+                interface.adapter_name,
+                ipv4,
+                ipv4,
+                interface.mac_address,
+                interface.mac_address,
+                observation_id,
+                scan_session_id,
+                interface.adapter_name,
+                interface.description,
+                ipv4,
+                interface.mac_address,
+                "windows_cim_wsman_kerberos_read_only",
+                json.dumps(evidence, ensure_ascii=False),
+            )
+
+    def windows_collection_history(self, observation_id: int) -> dict[str, Any]:
+        if type(observation_id) is not int or observation_id < 1:
+            raise ValueError("Observation ID must be a positive database ID.")
+        with self.connection_factory() as connection:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    """SELECT TOP (1) id, CollectionStatus, CollectionMethod, StartedAt,
+                              CompletedAt, ComputerName, WindowsProductName, BuildNumber,
+                              ErrorMessage
+                       FROM dbo.WindowsCollectionAttempt
+                       WHERE DeviceObservationID=?
+                       ORDER BY id DESC""",
+                    observation_id,
+                )
+                latest_row = cursor.fetchone()
+                cursor.execute(
+                    """SELECT TOP (1) id, CollectionStatus, CollectionMethod, StartedAt,
+                              CompletedAt, ComputerName, WindowsProductName, BuildNumber,
+                              ErrorMessage
+                       FROM dbo.WindowsCollectionAttempt
+                       WHERE DeviceObservationID=? AND CollectionStatus='SUCCESS'
+                       ORDER BY id DESC""",
+                    observation_id,
+                )
+                successful_row = cursor.fetchone()
+                return {
+                    "observation_id": observation_id,
+                    "latest_attempt": self._windows_attempt_record(latest_row),
+                    "latest_successful_attempt": self._windows_attempt_record(successful_row),
+                }
+            finally:
+                cursor.close()
+
+    @staticmethod
+    def _windows_attempt_record(row: Any) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        return {
+            "attempt_id": int(row[0]),
+            "status": row[1],
+            "collection_method": row[2],
+            "started_at": row[3].isoformat(sep=" ") if row[3] else None,
+            "completed_at": row[4].isoformat(sep=" ") if row[4] else None,
+            "computer_name": row[5],
+            "windows_product_name": row[6],
+            "build_number": row[7],
+            "error_message": row[8],
+        }

@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 
 from app.db.migrations import (
+    APPROVED_ADDITIVE_COLUMNS,
+    COMPUTER_NAME_MIGRATION_FILE,
     EXPECTED_COLUMNS,
     EXPECTED_CONSTRAINTS,
     EXPECTED_FOREIGN_KEYS,
@@ -90,3 +92,36 @@ def test_migration_file_is_present_in_the_expected_location():
     assert MIGRATION_FILE == Path(__file__).parents[1] / "sql" / "migrations" / "001_initial_schema.sql"
     assert EXPECTED_INSTANCE == "SQLEXPRESS2025"
     assert EXPECTED_PORT == 1833
+
+
+def test_computer_name_migration_is_additive_guarded_transactional_and_repeatable():
+    sql = COMPUTER_NAME_MIGRATION_FILE.read_text(encoding="utf-8").upper()
+
+    assert "DB_NAME() <> N'IPSCAN'" in sql
+    assert "N'SQLEXPRESS2025'" in sql
+    assert "<> 1833" in sql
+    assert "BEGIN TRANSACTION" in sql
+    assert "COMMIT TRANSACTION" in sql
+    assert "ALTER TABLE DBO.WINDOWSCOLLECTIONATTEMPT" in sql
+    assert "COMPUTERNAME NVARCHAR(512) NULL" in sql
+    assert "DROP TABLE" not in sql
+    assert "DELETE FROM" not in sql
+    assert "IF COL_LENGTH" in sql
+    assert APPROVED_ADDITIVE_COLUMNS == {"WindowsCollectionAttempt": {"ComputerName"}}
+
+
+def test_initial_schema_does_not_claim_computer_name_as_part_of_version_001():
+    assert "ComputerName" not in EXPECTED_COLUMNS["WindowsCollectionAttempt"]
+    assert "ComputerName" not in MIGRATION_FILE.read_text(encoding="utf-8")
+
+
+def test_computer_name_rollback_refuses_to_delete_verified_historical_values():
+    from app.db.migrations import COMPUTER_NAME_ROLLBACK_FILE
+
+    sql = COMPUTER_NAME_ROLLBACK_FILE.read_text(encoding="utf-8").upper()
+    assert "DB_NAME() <> N'IPSCAN'" in sql
+    assert "N'SQLEXPRESS2025'" in sql
+    assert "<> 1833" in sql
+    assert "IF EXISTS (SELECT 1 FROM DBO.WINDOWSCOLLECTIONATTEMPT WHERE COMPUTERNAME IS NOT NULL)" in sql
+    assert "REFUSING ROLLBACK" in sql
+    assert "ALTER TABLE DBO.WINDOWSCOLLECTIONATTEMPT DROP COLUMN COMPUTERNAME" in sql
