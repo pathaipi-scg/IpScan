@@ -23,7 +23,7 @@ body {
     color: var(--text-primary);
     font: 14px/1.45 "Segoe UI Variable", "Segoe UI", sans-serif;
 }
-button, textarea { font: inherit; }
+button, textarea, input, select { font: inherit; }
 button { cursor: pointer; }
 
 .app-header {
@@ -85,20 +85,18 @@ main { width: min(100%, 1600px); min-height: calc(100vh - 190px); margin: 0 auto
     border-bottom: 1px solid var(--border);
 }
 .scan-toolbar label { align-self: start; padding-top: 7px; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
-.scan-toolbar textarea {
+.scan-toolbar select, .range-form input:not([type="checkbox"]) {
     width: 100%;
-    min-height: 74px;
-    resize: vertical;
-    padding: 9px 10px;
+    min-height: 36px;
+    padding: 7px 9px;
     border: 1px solid var(--border-strong);
     border-radius: 3px;
     background: var(--bg-input);
     color: var(--text-primary);
-    font-family: Consolas, monospace;
     font-size: 12px;
 }
-.scan-toolbar textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.target-count { align-self: center; color: var(--text-subtle); font-size: 11px; white-space: nowrap; }
+.scan-toolbar select:focus-visible, .range-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.target-count { align-self: center; color: var(--text-subtle); font-size: 11px; }
 .primary-button {
     min-height: 36px;
     padding: 0 13px;
@@ -115,11 +113,24 @@ main { width: min(100%, 1600px); min-height: calc(100vh - 190px); margin: 0 auto
 .button-mark { margin-right: 6px; font-size: 10px; }
 
 .message-line { min-height: 32px; padding: 8px 0; color: var(--text-secondary); font-size: 12px; }
+.selection-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 5px 0 7px; color: var(--text-secondary); font-size: 11px; }
+.selection-heading h3 { margin: 0; color: var(--text-primary); font-size: 13px; font-weight: 600; }
+.range-select-list { border-top: 1px solid var(--border); }
+.range-select-row { display: grid; grid-template-columns: 24px minmax(120px, 1fr) minmax(180px, 1.4fr) minmax(76px, .5fr); align-items: center; gap: 12px; min-height: 44px; padding: 5px 8px; border-bottom: 1px solid #3a454180; color: var(--text-secondary); font-size: 11px; }
+.range-select-row:hover { background: var(--bg-row-hover); }
+.range-select-row input, .active-toggle input { accent-color: var(--accent); }
+.range-select-name { overflow-wrap: anywhere; color: var(--text-primary); font-weight: 600; }
+.range-select-interval { font-family: Consolas, monospace; }
+.range-select-count { text-align: right; white-space: nowrap; }
+.range-select-empty { padding: 18px 0; color: var(--text-subtle); font-size: 12px; }
 .progress-strip { margin: 0 0 24px; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .progress-label, .progress-detail { display: flex; justify-content: space-between; gap: 12px; color: var(--text-secondary); font-size: 11px; }
 .progress-label strong { color: var(--accent-strong); font-weight: 600; }
 .progress-strip progress { display: block; width: 100%; height: 5px; margin: 9px 0; accent-color: var(--accent); }
 .progress-detail span { overflow-wrap: anywhere; }
+.range-progress-list { display: grid; gap: 5px; margin-top: 10px; }
+.range-progress-row { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(90px, 2fr) minmax(64px, auto); align-items: center; gap: 10px; color: var(--text-subtle); font-size: 10px; }
+.range-progress-row progress { width: 100%; height: 4px; margin: 0; }
 
 .table-heading { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; }
 .table-heading h3 { margin: 0; font-size: 13px; font-weight: 600; }
@@ -137,6 +148,17 @@ main { width: min(100%, 1600px); min-height: calc(100vh - 190px); margin: 0 auto
 .empty-state p { margin: 3px 0 0; font-size: 11px; }
 .placeholder-panel { padding-top: 14px; }
 .placeholder-panel > p:last-child { margin-top: 18px; color: var(--text-secondary); }
+.range-form { display: grid; grid-template-columns: minmax(120px, 170px) minmax(0, 1fr) minmax(120px, 170px) minmax(0, 1fr); align-items: center; gap: 10px 12px; padding: 15px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.range-form > label { color: var(--text-secondary); font-size: 11px; font-weight: 600; }
+.range-form .active-toggle { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+.range-form-actions { display: flex; justify-content: flex-end; gap: 8px; grid-column: 3 / -1; }
+.secondary-button { min-height: 34px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 3px; background: transparent; color: var(--text-secondary); font-size: 11px; }
+.secondary-button:hover { border-color: var(--accent); color: var(--text-primary); }
+.range-table td:last-child { display: flex; gap: 6px; }
+.range-table .row-action { min-height: 27px; padding: 0 8px; border: 1px solid var(--border); border-radius: 3px; background: transparent; color: var(--text-secondary); font-size: 10px; }
+.range-table .row-action:hover { border-color: var(--accent); color: var(--text-primary); }
+.range-table .inactive-row { color: var(--text-subtle); }
+.range-form-actions .primary-button { min-height: 34px; }
 footer { display: flex; justify-content: space-between; gap: 16px; padding: 12px clamp(18px, 4vw, 52px); border-top: 1px solid var(--border); color: var(--text-subtle); font-size: 10px; }
 
 @media (max-width: 760px) {
@@ -149,8 +171,13 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding: 12px
     .section-heading { align-items: flex-start; flex-direction: column; gap: 8px; }
     .scan-toolbar { grid-template-columns: minmax(0, 1fr) max-content; }
     .scan-toolbar label { grid-column: 1 / -1; padding-top: 0; }
-    .scan-toolbar textarea { grid-column: 1 / -1; }
+    .scan-toolbar select { grid-column: 1 / -1; }
     .target-count { justify-self: start; }
     .primary-button { justify-self: end; }
+    .range-select-row { grid-template-columns: 22px minmax(90px, 1fr) minmax(115px, 1.4fr); gap: 7px; }
+    .range-select-count { grid-column: 2 / -1; text-align: left; }
+    .range-form { grid-template-columns: 105px minmax(0, 1fr); }
+    .range-form-actions { grid-column: 1 / -1; }
+    .range-progress-row { grid-template-columns: minmax(90px, 1fr) minmax(70px, 1.5fr) auto; gap: 7px; }
     footer { flex-wrap: wrap; }
 }

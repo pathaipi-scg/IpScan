@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from threading import Barrier, Lock
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -59,6 +60,88 @@ def test_invalid_target_ranges_fail_closed(start, end):
 def test_target_limit_is_enforced():
     with pytest.raises(DiscoveryError, match="limit"):
         expand_ipv4_range("192.168.0.1", "192.168.0.5", max_targets=4)
+
+
+def test_scan_bounds_parallel_probes_and_reports_each_completed_target():
+    barrier = Barrier(2)
+    lock = Lock()
+    active = 0
+    maximum_active = 0
+    completed = []
+
+    def ping(address):
+        nonlocal active, maximum_active
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+        try:
+            barrier.wait(timeout=2)
+            return PingResult(address.endswith(".1"), 1.0)
+        finally:
+            with lock:
+                active -= 1
+
+    class NoNeighbors:
+        def resolve(self, _addresses):
+            return {}
+
+    class NoHostnames:
+        def resolve(self, _address):
+            return None
+
+    service = NetworkDiscoveryService(
+        ping=ping,
+        neighbors=NoNeighbors(),
+        hostnames=NoHostnames(),
+        max_concurrency=2,
+    )
+    addresses = [f"192.168.20.{index}" for index in range(1, 5)]
+
+    result = service.scan(addresses, on_target_complete=lambda address, ping_result: completed.append((address, ping_result)))
+
+    assert maximum_active == 2
+    assert {address for address, _ in completed} == set(addresses)
+    assert len(completed) == len(addresses)
+    assert result["progress"]["completed_targets"] == len(addresses)
+
+
+def test_hostname_resolution_uses_the_same_concurrency_bound():
+    barrier = Barrier(2)
+    lock = Lock()
+    active = 0
+    maximum_active = 0
+
+    def hostname(address):
+        nonlocal active, maximum_active
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+        try:
+            if address.endswith((".1", ".2")):
+                barrier.wait(timeout=2)
+            return f"host-{address.rsplit('.', 1)[-1]}.example.test"
+        finally:
+            with lock:
+                active -= 1
+
+    class NoNeighbors:
+        def resolve(self, _addresses):
+            return {}
+
+    class Hostnames:
+        resolve = staticmethod(hostname)
+
+    service = NetworkDiscoveryService(
+        ping=lambda _address: PingResult(True, 1.0),
+        neighbors=NoNeighbors(),
+        hostnames=Hostnames(),
+        max_concurrency=2,
+    )
+
+    observations = service.scan(["192.168.21.1", "192.168.21.2", "192.168.21.3"])['observations']
+
+    assert maximum_active == 2
+    assert all(item["hostname"].endswith(".example.test") for item in observations)
 
 
 def test_mocked_icmp_mac_hostname_oui_and_unknown_reachability(tmp_path):

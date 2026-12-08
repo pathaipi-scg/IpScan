@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import ipaddress
 import os
 import re
 import subprocess
 from threading import Lock
 from time import monotonic
-from typing import Iterable, Mapping, Protocol
+from typing import Callable, Iterable, Mapping, Protocol
 
 from app.services.classification import (
     ClassificationEvidence,
@@ -20,6 +21,7 @@ from app.services.oui import OUIDatabase, load_oui_files, lookup_oui, normalize_
 
 APP_TIMEZONE = timezone(timedelta(hours=7), name="Asia/Bangkok")
 DEFAULT_MAX_TARGETS = 65536
+DEFAULT_MAX_CONCURRENCY = 8
 PING_TIMEOUT_SECONDS = 2.5
 NEIGHBOR_TIMEOUT_SECONDS = 3.0
 HOSTNAME_TIMEOUT_SECONDS = 2.0
@@ -324,12 +326,16 @@ class NetworkDiscoveryService:
         hostnames: HostnameProvider | None = None,
         oui: OUIDatabase | None = None,
         max_targets: int = DEFAULT_MAX_TARGETS,
+        max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
     ):
+        if not 1 <= max_concurrency <= 64:
+            raise DiscoveryError("Probe concurrency must be between 1 and 64 workers.")
         self.ping = ping or SystemPing()
         self.neighbors = neighbors or SystemNeighborResolver()
         self.hostnames = hostnames or SystemHostnameResolver()
         self.oui = oui or load_oui_files()
         self.max_targets = max_targets
+        self.max_concurrency = max_concurrency
         self._lock = Lock()
         self._progress_lock = Lock()
         self._progress: dict[str, object] = {"status": "idle"}
@@ -342,7 +348,12 @@ class NetworkDiscoveryService:
             result.pop("started_monotonic", None)
             return result
 
-    def scan(self, targets: Iterable[str]) -> dict[str, object]:
+    def scan(
+        self,
+        targets: Iterable[str],
+        *,
+        on_target_complete: Callable[[str, PingResult], None] | None = None,
+    ) -> dict[str, object]:
         addresses = normalize_targets(targets, max_targets=self.max_targets)
         if not self._lock.acquire(blocking=False):
             raise DiscoveryError("A discovery session is already running.")
@@ -364,22 +375,26 @@ class NetworkDiscoveryService:
 
             pings: dict[str, PingResult] = {}
             reachable_count = 0
-            for index, address in enumerate(addresses, 1):
-                with self._progress_lock:
-                    self._progress.update(current_ip=address, phase="ICMP")
-                try:
-                    ping = self.ping(address)
-                    if not isinstance(ping, PingResult):
-                        raise TypeError("Ping provider must return PingResult.")
-                except Exception:
-                    ping = PingResult(False, error="ICMP probe failed")
-                pings[address] = ping
-                reachable_count += int(ping.reachable)
-                with self._progress_lock:
-                    self._progress.update(
-                        completed_targets=index,
-                        reachable_count=reachable_count,
-                    )
+            with ThreadPoolExecutor(max_workers=self.max_concurrency, thread_name_prefix="ipscan-probe") as executor:
+                futures = {executor.submit(self.ping, address): address for address in addresses}
+                for index, future in enumerate(as_completed(futures), 1):
+                    address = futures[future]
+                    try:
+                        ping = future.result()
+                        if not isinstance(ping, PingResult):
+                            raise TypeError("Ping provider must return PingResult.")
+                    except Exception:
+                        ping = PingResult(False, error="ICMP probe failed")
+                    pings[address] = ping
+                    reachable_count += int(ping.reachable)
+                    with self._progress_lock:
+                        self._progress.update(
+                            completed_targets=index,
+                            current_ip=address,
+                            reachable_count=reachable_count,
+                        )
+                    if on_target_complete is not None:
+                        on_target_complete(address, ping)
 
             with self._progress_lock:
                 self._progress.update(current_ip=None, phase="Neighbor cache")
@@ -393,14 +408,29 @@ class NetworkDiscoveryService:
                 neighbor_map = {}
                 neighbor_error = "Neighbor cache unavailable or timed out"
 
+            reachable_addresses = [address for address in addresses if pings[address].reachable]
+            hostnames: dict[str, str | None] = {}
+            if reachable_addresses:
+                with ThreadPoolExecutor(
+                    max_workers=min(self.max_concurrency, len(reachable_addresses)),
+                    thread_name_prefix="ipscan-hostname",
+                ) as executor:
+                    hostname_futures = {
+                        executor.submit(self.hostnames.resolve, address): address
+                        for address in reachable_addresses
+                    }
+                    for future in as_completed(hostname_futures):
+                        address = hostname_futures[future]
+                        try:
+                            hostnames[address] = future.result()
+                        except Exception:
+                            hostnames[address] = None
+
             for address in addresses:
                 ping = pings[address]
                 mac = normalize_mac(neighbor_map.get(address))
                 match = lookup_oui(self.oui, mac) if mac else {}
-                try:
-                    hostname = self.hostnames.resolve(address) if ping.reachable else None
-                except Exception:
-                    hostname = None
+                hostname = hostnames.get(address)
                 evidence = {
                     "icmp": {"reachable": ping.reachable, "response_ms": ping.response_ms},
                     "neighbor_cache": {

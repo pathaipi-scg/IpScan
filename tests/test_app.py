@@ -5,8 +5,20 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi import HTTPException, Request
+import pytest
+from pydantic import ValidationError
 
-from app.main import APP_HOST, APP_PORT, APP_TIMEZONE_NAME, ScanRequest, app, create_app
+from app.main import (
+    APP_HOST,
+    APP_PORT,
+    APP_TIMEZONE_NAME,
+    NetworkProfileRequest,
+    ScanRequest,
+    app,
+    create_app,
+)
+from app.services.discovery import PingResult
+from app.services.orchestration import ScanRuntimeConfig
 
 
 class RecordingDiscovery:
@@ -14,9 +26,14 @@ class RecordingDiscovery:
         self.calls = []
         self.oui = SimpleNamespace(diagnostics=())
 
-    def scan(self, targets):
+    def scan(self, targets, *, on_target_complete=None):
         self.calls.append(tuple(targets))
-        return {"observations": [], "progress": {"status": "completed"}}
+        observations = []
+        for address in targets:
+            if on_target_complete:
+                on_target_complete(address, PingResult(True, 1.0))
+            observations.append({"ip_address": address, "reachability_status": "REACHABLE"})
+        return {"observations": observations, "progress": {"status": "completed"}}
 
     def progress(self):
         return {"status": "idle"}
@@ -44,7 +61,10 @@ def test_standalone_application_imports_and_has_expected_runtime_settings():
     assert app.title == "IpScan"
     assert (APP_HOST, APP_PORT, APP_TIMEZONE_NAME) == ("0.0.0.0", 1864, "Asia/Bangkok")
     paths = {route.path for route in app.routes}
-    assert {"/", "/api/health", "/api/oui", "/api/discovery/progress", "/api/discovery/scan"} <= paths
+    assert {
+        "/", "/api/health", "/api/oui", "/api/ranges", "/api/discovery/config",
+        "/api/discovery/progress", "/api/discovery/scan",
+    } <= paths
 
 
 def test_application_sources_have_no_opctagmanager_or_unrelated_runtime_imports():
@@ -75,36 +95,107 @@ def test_home_view_has_real_empty_states_and_no_synthetic_scan_results():
     assert "Kepware" not in html and "OPC UA" not in html and "Historian" not in html
 
 
-def test_scan_endpoint_denies_requests_until_an_ipscan_scope_is_authorized():
+def test_scan_endpoint_is_disabled_by_default_and_rejects_arbitrary_targets():
     discovery = RecordingDiscovery()
     application = create_app(discovery=discovery, repository=object())
     route = next(route for route in application.routes if route.path == "/api/discovery/scan")
     request = SimpleNamespace(app=application)
-    try:
-        route.endpoint(ScanRequest(targets=["192.168.10.1"]), request)
-    except HTTPException as error:
-        assert error.status_code == 409
-    else:
-        raise AssertionError("An unconfigured scan scope was accepted")
+    with pytest.raises(ValidationError):
+        ScanRequest(selection_mode="SINGLE", range_ids=[1], targets=["192.168.10.1"])
+    with pytest.raises(HTTPException) as error:
+        route.endpoint(ScanRequest(selection_mode="SINGLE", range_ids=[1]), request)
+    assert error.value.status_code == 409
     assert discovery.calls == []
 
 
-def test_authorized_test_scope_uses_only_the_injected_discovery_service():
+class ApiScanRepository:
+    def __init__(self):
+        self.started = None
+        self.completed = None
+        self.saved_profile = None
+        self.deactivated = None
+
+    def list_network_profiles(self, *, include_inactive=False):
+        return [{"id": 8, "network_name": "Test range", "is_active": True, "description": None}]
+
+    def save_network_profile(self, values, profile_id=None):
+        self.saved_profile = (values, profile_id)
+        return profile_id or 8
+
+    def deactivate_network_profile(self, profile_id):
+        self.deactivated = profile_id
+
+    def begin_scan(self, mode, profile_ids, *, max_targets):
+        self.started = (mode, tuple(profile_ids), max_targets)
+        return {
+            "session_id": 40,
+            "targets": ("192.168.10.1", "192.168.10.2"),
+            "ranges": [{
+                "id": 8,
+                "network_name": "Test range",
+                "addresses": ("192.168.10.1", "192.168.10.2"),
+                "scan_range_execution_id": 90,
+            }],
+        }
+
+    def update_scan_progress(self, *_args):
+        return None
+
+    def complete_scan(self, *args):
+        self.completed = args
+        return [100, 101]
+
+    def fail_scan(self, *_args):
+        raise AssertionError("The mocked scan should complete")
+
+
+def test_enabled_test_scan_uses_only_database_selected_range_ids():
     discovery = RecordingDiscovery()
+    repository = ApiScanRepository()
     application = create_app(
         discovery=discovery,
-        repository=object(),
-        scan_authorizer=lambda targets: targets == ("192.168.10.1", "192.168.10.2"),
+        repository=repository,
+        scan_config=ScanRuntimeConfig(live_scans_enabled=True, max_targets=10, max_concurrency=2),
     )
     route = next(route for route in application.routes if route.path == "/api/discovery/scan")
     response = route.endpoint(
-        ScanRequest(targets=["192.168.10.1", "192.168.10.2"]),
+        ScanRequest(selection_mode="SINGLE", range_ids=[8]),
         SimpleNamespace(app=application),
     )
-    assert response["progress"]["status"] == "completed"
+    assert response["progress"]["status"] == "COMPLETED"
     assert discovery.calls == [("192.168.10.1", "192.168.10.2")]
+    assert repository.started == ("SINGLE", (8,), 10)
+    assert repository.completed[2] == {"192.168.10.1": [90], "192.168.10.2": [90]}
 
 
 def test_health_route_does_not_open_database_or_start_discovery():
     route = next(route for route in app.routes if route.path == "/api/health")
-    assert route.endpoint() == {"status": "ok", "application": "IpScan", "phase": "1.4"}
+    assert route.endpoint() == {"status": "ok", "application": "IpScan", "phase": "1.5"}
+
+
+def test_range_api_validates_before_saving_and_supports_soft_deactivation():
+    repository = ApiScanRepository()
+    application = create_app(repository=repository)
+    request = SimpleNamespace(app=application)
+    create_route = next(route for route in application.routes if route.path == "/api/ranges" and "POST" in route.methods)
+    valid_payload = {
+        "network_name": "Line A",
+        "start_ip_address": "192.168.10.1",
+        "end_ip_address": "192.168.10.20",
+        "subnet_prefix": 24,
+        "description": None,
+        "is_active": True,
+        "display_order": 0,
+    }
+    assert create_route.endpoint(NetworkProfileRequest(**valid_payload), request) == {"id": 8}
+    assert repository.saved_profile[0]["network_name"] == "Line A"
+
+    invalid_payload = {**valid_payload, "start_ip_address": "192.168.10.20", "end_ip_address": "192.168.10.1"}
+    with pytest.raises(HTTPException) as invalid:
+        create_route.endpoint(NetworkProfileRequest(**invalid_payload), request)
+    assert invalid.value.status_code == 422
+    assert repository.saved_profile[0]["start_ip_address"] == "192.168.10.1"
+
+    deactivate_route = next(route for route in application.routes if route.path == "/api/ranges/{profile_id}/deactivate")
+    assert deactivate_route.endpoint(8, request) == {"id": 8, "is_active": False}
+    assert repository.deactivated == 8
