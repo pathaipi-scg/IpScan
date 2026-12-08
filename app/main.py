@@ -60,13 +60,21 @@ class WindowsCollectionRequest(BaseModel):
     classification_evidence_id: StrictInt = Field(gt=0)
 
 
+class OperatorClassificationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    classification: Literal["COMPUTER", "OTHER_DEVICE", "UNKNOWN"]
+    evidence_detail: str = Field(min_length=1, max_length=2000)
+    operator_confirmed: StrictBool
+
+
 def create_app(
     discovery: NetworkDiscoveryService | None = None,
     repository: SqlServerDiscoveryRepository | None = None,
     scan_config: ScanRuntimeConfig | None = None,
 ) -> FastAPI:
     config = scan_config or ScanRuntimeConfig.from_environment()
-    application = FastAPI(title="IpScan", version="1.5.0")
+    application = FastAPI(title="IpScan", version="1.7.0")
     application.mount("/static", StaticFiles(directory=PROJECT_ROOT / "static"), name="static")
     templates = Jinja2Templates(directory=PROJECT_ROOT / "templates")
     application.state.discovery = discovery or NetworkDiscoveryService(
@@ -93,7 +101,47 @@ def create_app(
 
     @application.get("/api/health")
     def health():
-        return {"status": "ok", "application": "IpScan", "phase": "1.6"}
+        return {"status": "ok", "application": "IpScan", "phase": "1.7"}
+
+    @application.get("/api/inventory/{view}")
+    def inventory(
+        view: Literal["scanner", "computers", "other-devices"],
+        request: Request,
+        session_id: int | None = None,
+    ):
+        try:
+            return request.app.state.repository.list_inventory_observations(view, session_id=session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @application.get("/api/observations/{observation_id}")
+    def observation_details(observation_id: int, request: Request):
+        try:
+            details = request.app.state.repository.observation_inventory_details(observation_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if details is None:
+            raise HTTPException(status_code=404, detail="Observation was not found.")
+        return details
+
+    @application.post("/api/observations/{observation_id}/classification")
+    def classify_observation(
+        observation_id: int,
+        payload: OperatorClassificationRequest,
+        request: Request,
+    ):
+        if not payload.operator_confirmed:
+            raise HTTPException(status_code=422, detail="Operator confirmation is required.")
+        try:
+            return request.app.state.repository.record_operator_classification(
+                observation_id,
+                payload.classification,
+                payload.evidence_detail,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @application.get("/api/ranges")
     def list_ranges(request: Request, include_inactive: bool = False):

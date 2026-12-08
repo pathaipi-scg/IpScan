@@ -540,6 +540,373 @@ class SqlServerDiscoveryRepository:
             finally:
                 cursor.close()
 
+    def record_operator_classification(
+        self,
+        observation_id: int,
+        classification: DeviceClassification | str,
+        evidence_detail: str,
+    ) -> dict[str, Any]:
+        if type(observation_id) is not int or observation_id < 1:
+            raise ValueError("Observation ID must be a positive database ID.")
+        try:
+            selected = DeviceClassification(classification)
+        except ValueError as exc:
+            raise ValueError("Classification must be COMPUTER, OTHER_DEVICE, or UNKNOWN.") from exc
+        detail = evidence_detail.strip() if isinstance(evidence_detail, str) else ""
+        if not detail or len(detail) > 2000:
+            raise ValueError("Operator evidence detail must contain 1 to 2000 characters.")
+
+        with self.connection_factory() as connection:
+            cursor = connection.cursor()
+            try:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+                cursor.execute(
+                    """SELECT id FROM dbo.DeviceObservation WITH (UPDLOCK, HOLDLOCK)
+                       WHERE id=?""",
+                    observation_id,
+                )
+                if cursor.fetchone() is None:
+                    raise LookupError("Observation was not found.")
+                cursor.execute(
+                    """INSERT INTO dbo.DeviceClassificationEvidence
+                           (DeviceObservationID, Classification, EvidenceSource, Method,
+                            EvidenceDetail, EvidencedAt)
+                       OUTPUT INSERTED.id, INSERTED.EvidencedAt
+                       VALUES (?, ?, N'IpScan.OperatorReview', N'manual_verification', ?, GETDATE())""",
+                    observation_id,
+                    selected.value,
+                    detail,
+                )
+                evidence_row = cursor.fetchone()
+                if evidence_row is None:
+                    raise RuntimeError("SQL Server did not return the classification evidence ID.")
+                cursor.execute(
+                    "UPDATE dbo.DeviceObservation SET DeviceClassification=? WHERE id=?",
+                    selected.value,
+                    observation_id,
+                )
+                if cursor.rowcount != 1:
+                    raise LookupError("Observation was not found.")
+                connection.commit()
+                return {
+                    "observation_id": observation_id,
+                    "classification": selected.value,
+                    "evidence_id": int(evidence_row[0]),
+                    "evidence_source": "IpScan.OperatorReview",
+                    "method": "manual_verification",
+                    "evidence_detail": detail,
+                    "evidenced_at": evidence_row[1].isoformat(sep=" ") if evidence_row[1] else None,
+                }
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                cursor.close()
+
+    def list_inventory_observations(self, view: str, *, session_id: int | None = None) -> dict[str, Any]:
+        if view not in {"scanner", "computers", "other-devices"}:
+            raise ValueError("Inventory view must be scanner, computers, or other-devices.")
+        if session_id is not None and (type(session_id) is not int or session_id < 1):
+            raise ValueError("Scan session ID must be a positive database ID.")
+        with self.connection_factory() as connection:
+            cursor = connection.cursor()
+            try:
+                session = None
+                if view == "scanner":
+                    if session_id is None:
+                        cursor.execute(
+                            "SELECT TOP (1) id, StartedAt, CompletedAt FROM dbo.ScanSession ORDER BY id DESC"
+                        )
+                    else:
+                        cursor.execute(
+                            "SELECT id, StartedAt, CompletedAt FROM dbo.ScanSession WHERE id=?",
+                            session_id,
+                        )
+                    session_row = cursor.fetchone()
+                    if session_row is None:
+                        return {"view": view, "session": None, "observations": []}
+                    session = {
+                        "session_id": int(session_row[0]),
+                        "started_at": session_row[1].isoformat(sep=" ") if session_row[1] else None,
+                        "completed_at": session_row[2].isoformat(sep=" ") if session_row[2] else None,
+                    }
+                    filter_sql = "o.ScanSessionID=?"
+                    filter_params = (session["session_id"],)
+                elif view == "computers":
+                    filter_sql = "o.DeviceClassification='COMPUTER'"
+                    filter_params = ()
+                else:
+                    filter_sql = "o.DeviceClassification IN ('OTHER_DEVICE', 'UNKNOWN')"
+                    filter_params = ()
+
+                computer_columns = """,
+                       ca.id, ca.CollectionStatus, ca.CompletedAt, ca.ComputerName,
+                       ca.WindowsProductName, ca.Edition, ca.ReleaseVersion, ca.BuildNumber,
+                       ca.Architecture, ca.ClientServerClassification, ca.ComputerManufacturer,
+                       ca.ComputerModel, ca.SerialNumber, ca.CPU, ca.RAMBytes, ca.BIOS,
+                       ca.DomainOrWorkgroup, ca.InstallationDate, ca.LastBootTime,
+                       successful.id, successful.CollectionStatus, successful.CompletedAt,
+                       successful.ComputerName, successful.WindowsProductName, successful.Edition,
+                       successful.ReleaseVersion, successful.BuildNumber, successful.Architecture,
+                       successful.ClientServerClassification, successful.ComputerManufacturer,
+                       successful.ComputerModel, successful.SerialNumber, successful.CPU,
+                       successful.RAMBytes, successful.BIOS, successful.DomainOrWorkgroup,
+                       successful.InstallationDate, successful.LastBootTime""" if view == "computers" else ""
+                computer_apply = """
+                   OUTER APPLY (
+                       SELECT TOP (1) a.id, a.CollectionStatus, a.CompletedAt, a.ComputerName,
+                              a.WindowsProductName, a.Edition, a.ReleaseVersion, a.BuildNumber,
+                              a.Architecture, a.ClientServerClassification, a.ComputerManufacturer,
+                              a.ComputerModel, a.SerialNumber, a.CPU, a.RAMBytes, a.BIOS,
+                              a.DomainOrWorkgroup, a.InstallationDate, a.LastBootTime
+                       FROM dbo.WindowsCollectionAttempt AS a
+                       WHERE a.DeviceObservationID=o.id
+                       ORDER BY a.id DESC
+                   ) AS ca
+                   OUTER APPLY (
+                       SELECT TOP (1) a.id, a.CollectionStatus, a.CompletedAt, a.ComputerName,
+                              a.WindowsProductName, a.Edition, a.ReleaseVersion, a.BuildNumber,
+                              a.Architecture, a.ClientServerClassification, a.ComputerManufacturer,
+                              a.ComputerModel, a.SerialNumber, a.CPU, a.RAMBytes, a.BIOS,
+                              a.DomainOrWorkgroup, a.InstallationDate, a.LastBootTime
+                       FROM dbo.WindowsCollectionAttempt AS a
+                       WHERE a.DeviceObservationID=o.id AND a.CollectionStatus='SUCCESS'
+                       ORDER BY a.id DESC
+                   ) AS successful""" if view == "computers" else ""
+                cursor.execute(
+                    f"""SELECT o.id, o.ScanSessionID, o.IPAddress, o.MACAddress, o.HostName,
+                              o.OUIManufacturer, o.DeviceType, o.ReachabilityStatus, o.PingResponseMs,
+                              o.DeviceClassification, o.ObservedAt, s.StartedAt, s.CompletedAt,
+                              evidence.id, evidence.EvidenceSource, evidence.Method,
+                              evidence.EvidenceDetail, evidence.EvidencedAt{computer_columns}
+                       FROM dbo.DeviceObservation AS o
+                       JOIN dbo.ScanSession AS s ON s.id=o.ScanSessionID
+                       OUTER APPLY (
+                           SELECT TOP (1) e.id, e.EvidenceSource, e.Method, e.EvidenceDetail, e.EvidencedAt
+                           FROM dbo.DeviceClassificationEvidence AS e
+                           WHERE e.DeviceObservationID=o.id AND e.Classification=o.DeviceClassification
+                           ORDER BY e.EvidencedAt DESC, e.id DESC
+                       ) AS evidence
+                       {computer_apply}
+                       WHERE {filter_sql}
+                       ORDER BY o.ObservedAt DESC, o.id DESC""",
+                    *filter_params,
+                )
+                records: dict[int, dict[str, Any]] = {}
+                for row in cursor.fetchall():
+                    observation_id = int(row[0])
+                    record = {
+                        "observation_id": observation_id,
+                        "scan_session_id": int(row[1]),
+                        "ip_address": row[2],
+                        "mac_address": row[3],
+                        "hostname": row[4],
+                        "manufacturer": row[5],
+                        "device_type": row[6],
+                        "reachability": row[7],
+                        "response_time_ms": float(row[8]) if row[8] is not None else None,
+                        "classification": row[9],
+                        "observed_at": row[10].isoformat(sep=" ") if row[10] else None,
+                        "scan_started_at": row[11].isoformat(sep=" ") if row[11] else None,
+                        "scan_completed_at": row[12].isoformat(sep=" ") if row[12] else None,
+                        "classification_evidence": self._classification_evidence_record(row[13:18]),
+                        "associated_ip_ranges": [],
+                    }
+                    if view == "computers":
+                        record["latest_collection_attempt"] = self._inventory_attempt_record(row, 18)
+                        record["latest_successful_collection"] = self._inventory_success_record(row, 37)
+                    records[observation_id] = record
+
+                cursor.execute(
+                    f"""SELECT o.id, execution.NetworkNameSnapshot
+                       FROM dbo.DeviceObservation AS o
+                       JOIN dbo.ObservationRange AS association
+                         ON association.DeviceObservationID=o.id AND association.ScanSessionID=o.ScanSessionID
+                       JOIN dbo.ScanRangeExecution AS execution
+                         ON execution.id=association.ScanRangeExecutionID
+                        AND execution.ScanSessionID=association.ScanSessionID
+                       WHERE {filter_sql}
+                       ORDER BY o.id, execution.id""",
+                    *filter_params,
+                )
+                for observation_id, range_name in cursor.fetchall():
+                    record = records.get(int(observation_id))
+                    if record is not None and range_name not in record["associated_ip_ranges"]:
+                        record["associated_ip_ranges"].append(range_name)
+                return {"view": view, "session": session, "observations": list(records.values())}
+            finally:
+                cursor.close()
+
+    def observation_inventory_details(self, observation_id: int) -> dict[str, Any] | None:
+        if type(observation_id) is not int or observation_id < 1:
+            raise ValueError("Observation ID must be a positive database ID.")
+        with self.connection_factory() as connection:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    """SELECT o.id, o.ScanSessionID, o.IPAddress, o.MACAddress, o.HostName,
+                              o.OUIManufacturer, o.DeviceType, o.ReachabilityStatus, o.PingResponseMs,
+                              o.DeviceClassification, o.ObservedAt, s.StartedAt, s.CompletedAt,
+                              evidence.id, evidence.EvidenceSource, evidence.Method,
+                              evidence.EvidenceDetail, evidence.EvidencedAt
+                       FROM dbo.DeviceObservation AS o
+                       JOIN dbo.ScanSession AS s ON s.id=o.ScanSessionID
+                       OUTER APPLY (
+                           SELECT TOP (1) e.id, e.EvidenceSource, e.Method, e.EvidenceDetail, e.EvidencedAt
+                           FROM dbo.DeviceClassificationEvidence AS e
+                           WHERE e.DeviceObservationID=o.id AND e.Classification=o.DeviceClassification
+                           ORDER BY e.EvidencedAt DESC, e.id DESC
+                       ) AS evidence
+                       WHERE o.id=?""",
+                    observation_id,
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    return None
+                session_id = int(row[1])
+                details = {
+                    "observation_id": int(row[0]),
+                    "scan_session_id": session_id,
+                    "ip_address": row[2],
+                    "mac_address": row[3],
+                    "hostname": row[4],
+                    "manufacturer": row[5],
+                    "device_type": row[6],
+                    "reachability": row[7],
+                    "response_time_ms": float(row[8]) if row[8] is not None else None,
+                    "classification": row[9],
+                    "observed_at": row[10].isoformat(sep=" ") if row[10] else None,
+                    "scan_started_at": row[11].isoformat(sep=" ") if row[11] else None,
+                    "scan_completed_at": row[12].isoformat(sep=" ") if row[12] else None,
+                    "classification_evidence": self._classification_evidence_record(tuple(row[index] for index in range(13, 18))),
+                }
+                cursor.execute(
+                    """SELECT execution.NetworkNameSnapshot
+                       FROM dbo.ObservationRange AS association
+                       JOIN dbo.ScanRangeExecution AS execution
+                         ON execution.id=association.ScanRangeExecutionID
+                        AND execution.ScanSessionID=association.ScanSessionID
+                       WHERE association.DeviceObservationID=? AND association.ScanSessionID=?
+                       ORDER BY execution.id""",
+                    observation_id,
+                    session_id,
+                )
+                details["associated_ip_ranges"] = list(dict.fromkeys(item[0] for item in cursor.fetchall()))
+                cursor.execute(
+                    """SELECT id, Classification, EvidenceSource, Method, EvidenceDetail, EvidencedAt
+                       FROM dbo.DeviceClassificationEvidence
+                       WHERE DeviceObservationID=?
+                       ORDER BY EvidencedAt DESC, id DESC""",
+                    observation_id,
+                )
+                details["classification_history"] = [
+                    {
+                        "evidence_id": int(item[0]),
+                        "classification": item[1],
+                        "source": item[2],
+                        "method": item[3],
+                        "detail": item[4],
+                        "evidenced_at": item[5].isoformat(sep=" ") if item[5] else None,
+                    }
+                    for item in cursor.fetchall()
+                ]
+                if details["classification"] == "COMPUTER":
+                    cursor.execute(
+                        """SELECT id, CollectionStatus, CompletedAt, ComputerName,
+                                  WindowsProductName, Edition, ReleaseVersion, BuildNumber,
+                                  Architecture, ClientServerClassification, ComputerManufacturer,
+                                  ComputerModel, SerialNumber, CPU, RAMBytes, BIOS,
+                                  DomainOrWorkgroup, InstallationDate, LastBootTime
+                           FROM dbo.WindowsCollectionAttempt
+                           WHERE DeviceObservationID=?
+                           ORDER BY id DESC""",
+                        observation_id,
+                    )
+                    attempts = [self._inventory_attempt_record(item, 0) for item in cursor.fetchall()]
+                    details["latest_collection_attempt"] = attempts[0] if attempts else None
+                    details["latest_successful_collection"] = next(
+                        (attempt for attempt in attempts if attempt["status"] == "SUCCESS"), None
+                    )
+                    details["collection_history"] = attempts
+                    cursor.execute(
+                        """SELECT AdapterName, InterfaceDescription, IPAddress, MACAddress, ObservedAt, Evidence
+                           FROM dbo.ComputerInterfaceObservation
+                           WHERE DeviceObservationID=? AND ScanSessionID=?
+                           ORDER BY AdapterName, IPAddress, MACAddress, id""",
+                        observation_id,
+                        session_id,
+                    )
+                    interfaces = []
+                    for item in cursor.fetchall():
+                        evidence = {}
+                        if item[5]:
+                            try:
+                                evidence = json.loads(item[5])
+                            except (TypeError, json.JSONDecodeError):
+                                evidence = {}
+                        interfaces.append({
+                            "adapter_name": item[0],
+                            "description": item[1],
+                            "ipv4_address": item[2],
+                            "mac_address": item[3],
+                            "observed_at": item[4].isoformat(sep=" ") if item[4] else None,
+                            "ipv6_addresses": evidence.get("ipv6_addresses", []),
+                            "status": evidence.get("interface_status"),
+                        })
+                    details["interfaces"] = interfaces
+                    details["interface_scope"] = "observation-level; not associated with an individual collection attempt"
+                return details
+            finally:
+                cursor.close()
+
+    @staticmethod
+    def _classification_evidence_record(row: Sequence[Any]) -> dict[str, Any] | None:
+        if not row or row[0] is None:
+            return None
+        return {
+            "evidence_id": int(row[0]),
+            "source": row[1],
+            "method": row[2],
+            "detail": row[3],
+            "evidenced_at": row[4].isoformat(sep=" ") if row[4] else None,
+        }
+
+    @staticmethod
+    def _inventory_attempt_record(row: Sequence[Any], start: int) -> dict[str, Any] | None:
+        if row[start] is None:
+            return None
+        bios = row[start + 15]
+        if bios:
+            try:
+                bios = json.loads(bios)
+            except (TypeError, json.JSONDecodeError):
+                bios = None
+        return {
+            "attempt_id": int(row[start]),
+            "status": row[start + 1],
+            "completed_at": row[start + 2].isoformat(sep=" ") if row[start + 2] else None,
+            "computer_name": row[start + 3],
+            "windows_product_name": row[start + 4],
+            "edition": row[start + 5],
+            "release_version": row[start + 6],
+            "build_number": row[start + 7],
+            "architecture": row[start + 8],
+            "client_server_classification": row[start + 9],
+            "manufacturer": row[start + 10],
+            "model": row[start + 11],
+            "serial_number": row[start + 12],
+            "cpu": row[start + 13],
+            "ram_bytes": int(row[start + 14]) if row[start + 14] is not None else None,
+            "bios": bios,
+            "domain_or_workgroup": row[start + 16],
+            "installation_date": row[start + 17].isoformat(sep=" ") if row[start + 17] else None,
+            "last_boot_time": row[start + 18].isoformat(sep=" ") if row[start + 18] else None,
+        }
+
+    @staticmethod
+    def _inventory_success_record(row: Sequence[Any], start: int) -> dict[str, Any] | None:
+        return SqlServerDiscoveryRepository._inventory_attempt_record(row, start)
+
     def get_windows_collection_subject(
         self,
         observation_id: int,
@@ -554,7 +921,12 @@ class SqlServerDiscoveryRepository:
                        FROM dbo.DeviceObservation AS o
                        JOIN dbo.DeviceClassificationEvidence AS e
                          ON e.DeviceObservationID=o.id
-                       WHERE o.id=? AND e.id=?""",
+                                             WHERE o.id=? AND e.id=? AND e.Classification=o.DeviceClassification
+                                                 AND e.id=(SELECT TOP (1) current_evidence.id
+                                                                     FROM dbo.DeviceClassificationEvidence AS current_evidence
+                                                                     WHERE current_evidence.DeviceObservationID=o.id
+                                                                         AND current_evidence.Classification=o.DeviceClassification
+                                                                     ORDER BY current_evidence.EvidencedAt DESC, current_evidence.id DESC)""",
                     observation_id,
                     classification_evidence_id,
                 )
@@ -605,7 +977,12 @@ class SqlServerDiscoveryRepository:
                        FROM dbo.DeviceObservation AS o WITH (UPDLOCK, HOLDLOCK)
                        JOIN dbo.DeviceClassificationEvidence AS e WITH (UPDLOCK, HOLDLOCK)
                          ON e.DeviceObservationID=o.id
-                       WHERE o.id=? AND e.id=?""",
+                                             WHERE o.id=? AND e.id=? AND e.Classification=o.DeviceClassification
+                                                 AND e.id=(SELECT TOP (1) current_evidence.id
+                                                                     FROM dbo.DeviceClassificationEvidence AS current_evidence WITH (UPDLOCK, HOLDLOCK)
+                                                                     WHERE current_evidence.DeviceObservationID=o.id
+                                                                         AND current_evidence.Classification=o.DeviceClassification
+                                                                     ORDER BY current_evidence.EvidencedAt DESC, current_evidence.id DESC)""",
                     observation_id,
                     classification_evidence_id,
                 )

@@ -118,6 +118,115 @@ def test_repository_rolls_back_partial_observation_write():
     assert connection.fake_cursor.closed
 
 
+def test_operator_classification_appends_fixed_evidence_and_updates_same_observation():
+    evidenced_at = datetime(2026, 12, 8, 11, 30)
+    connection = FakeConnection(fetchone_responses=[(42,), (77, evidenced_at)])
+    repository = SqlServerDiscoveryRepository(lambda: connection)
+
+    result = repository.record_operator_classification(
+        42,
+        "COMPUTER",
+        "Operator verified this endpoint in the authorized workstation inventory.",
+    )
+
+    calls = connection.fake_cursor.calls
+    assert connection.committed and not connection.rolled_back
+    assert "SERIALIZABLE" in calls[0][0]
+    assert "DeviceObservation WITH (UPDLOCK, HOLDLOCK)" in calls[1][0]
+    assert calls[1][1] == (42,)
+    assert "INSERT INTO dbo.DeviceClassificationEvidence" in calls[2][0]
+    assert "IpScan.OperatorReview" in calls[2][0]
+    assert "manual_verification" in calls[2][0]
+    assert calls[2][1] == (42, "COMPUTER", "Operator verified this endpoint in the authorized workstation inventory.")
+    assert calls[3][0] == "UPDATE dbo.DeviceObservation SET DeviceClassification=? WHERE id=?"
+    assert calls[3][1] == ("COMPUTER", 42)
+    assert result["evidence_id"] == 77
+    assert result["evidenced_at"] == "2026-12-08 11:30:00"
+
+
+def test_operator_classification_rejects_invalid_values_before_connecting():
+    repository = SqlServerDiscoveryRepository(lambda: pytest.fail("Connection must not be opened"))
+    with pytest.raises(ValueError, match="Classification"):
+        repository.record_operator_classification(42, "SERVER", "verified")
+    with pytest.raises(ValueError, match="detail"):
+        repository.record_operator_classification(42, "UNKNOWN", " ")
+
+
+def test_scanner_inventory_reads_latest_session_and_preserves_range_associations():
+    started = datetime(2026, 12, 8, 10)
+    completed = datetime(2026, 12, 8, 10, 5)
+    observed = datetime(2026, 12, 8, 10, 2)
+    observation_row = (
+        101, 71, "192.168.10.1", "00:11:22:33:44:55", "host-a", "Vendor A", None,
+        "REACHABLE", 2.5, "UNKNOWN", observed, started, completed, 201,
+        "IpScan.NetworkDiscovery", "basic_discovery", "Not definitive", observed,
+    )
+    connection = FakeConnection(
+        fetchone_responses=[(71, started, completed)],
+        fetchall_responses=[
+            [observation_row],
+            [(101, "Line A"), (101, "Line B")],
+        ],
+    )
+    repository = SqlServerDiscoveryRepository(lambda: connection)
+
+    result = repository.list_inventory_observations("scanner")
+
+    assert result["session"]["session_id"] == 71
+    assert result["observations"][0]["observation_id"] == 101
+    assert result["observations"][0]["associated_ip_ranges"] == ["Line A", "Line B"]
+    assert result["observations"][0]["classification_evidence"]["evidence_id"] == 201
+    assert connection.fake_cursor.calls[1][1] == (71,)
+    range_query = connection.fake_cursor.calls[2][0]
+    assert "association.DeviceObservationID=o.id" in range_query
+    assert "association.ScanSessionID=o.ScanSessionID" in range_query
+    assert "IPAddress" not in range_query
+
+
+def test_computer_inventory_keeps_latest_attempt_distinct_from_latest_success():
+    now = datetime(2026, 12, 8, 11)
+    row = (
+        102, 71, "192.168.10.2", None, None, None, None, "REACHABLE", None,
+        "COMPUTER", now, now, now, 202, "IpScan.OperatorReview", "manual_verification",
+        "Verified", now,
+    ) + (
+        903, "ACCESS_DENIED", now, None, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None,
+    ) + (
+        901, "SUCCESS", now, "VERIFIED-PC", "Windows 11 Pro", "Professional",
+        "24H2", "26100", "64-bit", "CLIENT", "OEM", "Model A", "SERIAL-1",
+        "CPU", 16_000_000_000, '{"version":"1.2"}', "example.test", now, now,
+    )
+    connection = FakeConnection(fetchall_responses=[[row], []])
+    repository = SqlServerDiscoveryRepository(lambda: connection)
+
+    result = repository.list_inventory_observations("computers")
+    record = result["observations"][0]
+
+    assert record["classification"] == "COMPUTER"
+    assert record["latest_collection_attempt"]["status"] == "ACCESS_DENIED"
+    assert record["latest_successful_collection"]["attempt_id"] == 901
+    assert record["latest_successful_collection"]["computer_name"] == "VERIFIED-PC"
+    assert "WindowsCollectionAttempt" in connection.fake_cursor.calls[0][0]
+
+
+def test_other_inventory_excludes_computer_windows_fields():
+    now = datetime(2026, 12, 8)
+    row = (
+        103, 71, "192.168.10.3", None, None, None, "Printer", "NO_RESPONSE", None,
+        "OTHER_DEVICE", now, now, now, 203, "IpScan.OperatorReview", "manual_verification",
+        "Identified as printer from authorized inventory", now,
+    )
+    connection = FakeConnection(fetchall_responses=[[row], []])
+    repository = SqlServerDiscoveryRepository(lambda: connection)
+
+    result = repository.list_inventory_observations("other-devices")
+
+    assert result["observations"][0]["classification"] == "OTHER_DEVICE"
+    assert "latest_collection_attempt" not in result["observations"][0]
+    assert "WindowsCollectionAttempt" not in connection.fake_cursor.calls[0][0]
+
+
 @pytest.mark.parametrize("session_id,range_id", [(0, 1), (1, 0), (True, 1), (1, True), ("1", 1)])
 def test_repository_rejects_invalid_parent_ids_before_connecting(session_id, range_id):
     repository = SqlServerDiscoveryRepository(lambda: pytest.fail("Connection must not be opened"))

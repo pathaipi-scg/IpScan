@@ -1,6 +1,6 @@
 # IpScan Phase 1.6 - Windows Computer Collection
 
-**Status:** Implemented and verified offline. The approved additive migration was applied and verified. No remote Windows authentication, network scan, or inventory write was performed. Phase 1.6 changes remain uncommitted and unpushed.
+**Status:** Implemented and verified offline. The approved additive migration was applied and verified. No remote Windows authentication, network scan, or inventory write was performed. Phase 1.6 was committed and pushed as `ef86bd9a108cfb1950bfb490d404e244f03b40a0`.
 
 ## Scope and Safety
 
@@ -65,7 +65,7 @@ Result: **113 passed**. Tests use mocked providers and persistence. Pylance repo
 
 Phase 1.6 changes are in `README.md`, `app/config.py`, `app/db/migrations.py`, `app/db/repository.py`, `app/main.py`, `app/services/discovery.py`, `app/services/orchestration.py`, `app/services/windows_cim.py`, `app/services/windows_collection.py`, `requirements.txt`, migration 002 and its guarded rollback, the focused app/service/schema tests, this report, and the project handoff. The ignored local `.env` was cleaned and configured as described above.
 
-Phase 1.5 was committed and pushed as `9c7ef660497aaa35e9678bee66cdac7d9c0fbb80` (`feat: implement database-backed IP range management and multi-range scan orchestration`). Phase 1.6 has not been committed or pushed. Phase 1.7 was not started.
+Phase 1.5 was committed and pushed as `9c7ef660497aaa35e9678bee66cdac7d9c0fbb80` (`feat: implement database-backed IP range management and multi-range scan orchestration`). Phase 1.6 was committed and pushed as `ef86bd9a108cfb1950bfb490d404e244f03b40a0` (`feat: implement authorized Windows computer inventory collection`). Phase 1.7 is documented in [IpScan_Phase1_7_Inventory_Views_Report.md](IpScan_Phase1_7_Inventory_Views_Report.md); its changes remain local and uncommitted.
 
 ## Next Approval Boundary
 

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>IpScan | Network Inventory</title>
     <link rel="stylesheet" href="/static/app.css">
+    <script src="/static/inventory_view.js" defer></script>
     <script src="/static/network_inventory.js" defer></script>
 </head>
 <body>
@@ -52,29 +53,57 @@
                 <div class="progress-detail"><span id="progress-current">No active target</span><span id="progress-reachable">0 reachable</span></div>
                 <div id="range-progress" class="range-progress-list"></div>
             </div>
+            <div class="inventory-toolbar">
+                <label class="search-control" for="scanner-search">Search observations<input id="scanner-search" data-inventory-search="scanner" type="search" placeholder="IP, MAC, hostname, range…"></label>
+                <label>Reachability<select id="scanner-reachability" data-inventory-filter="scanner" data-filter-key="reachability"><option value="">All states</option><option>REACHABLE</option><option>NO_RESPONSE</option><option>NOT_TESTED</option><option>ERROR</option></select></label>
+                <label>Classification<select id="scanner-classification" data-inventory-filter="scanner" data-filter-key="classification"><option value="">All classifications</option><option>COMPUTER</option><option>OTHER_DEVICE</option><option>UNKNOWN</option></select></label>
+                <button class="secondary-button" type="button" data-refresh-view="scanner" title="Refresh observations">Refresh</button>
+            </div>
             <div class="table-heading">
-                <h3>Latest observations</h3>
-                <span id="result-count" class="result-count">0</span>
+                <h3>Latest scan observations</h3>
+                <span id="scanner-result-count" class="result-count">0</span>
             </div>
             <div class="inventory-table-scroll">
                 <table class="inventory-table" aria-label="Latest network observations">
-                    <thead><tr>
-                        <th>IP address</th><th>Reachability</th><th>Response</th><th>MAC address</th>
-                        <th>Hostname</th><th>Manufacturer</th><th>Classification</th>
-                    </tr></thead>
+                    <thead><tr id="scanner-head"></tr></thead>
                     <tbody id="inventory-rows"></tbody>
                 </table>
-                <div id="inventory-empty" class="empty-state">
+                <div id="scanner-empty" class="empty-state">
                     <span class="empty-index">01</span>
-                    <div><strong>No observations yet</strong><p>Results will appear here after a discovery run.</p></div>
+                    <div><strong>No observations in IpScan</strong><p>Database-backed results appear here after an authorized discovery run.</p></div>
                 </div>
+                <p id="scanner-message" class="message-line" role="status" aria-live="polite"></p>
             </div>
         </section>
-        <section class="view-panel placeholder-panel" data-panel="computers" hidden>
-            <p class="eyebrow">DEVICE VIEW</p><h2>Computers</h2><p>No computer observations yet.</p>
+        <section class="view-panel" data-panel="computers" hidden>
+            <div class="section-heading"><div><p class="eyebrow">VERIFIED CLASSIFICATION</p><h2 id="computers-title">Computers</h2></div><p class="quiet-status">Windows identity is collected separately from operator classification.</p></div>
+            <div class="inventory-toolbar">
+                <label class="search-control" for="computers-search">Search computers<input id="computers-search" data-inventory-search="computers" type="search" placeholder="IP, name, model, serial, range…"></label>
+                <label>Reachability<select id="computers-reachability" data-inventory-filter="computers" data-filter-key="reachability"><option value="">All states</option><option>REACHABLE</option><option>NO_RESPONSE</option><option>NOT_TESTED</option><option>ERROR</option></select></label>
+                <label>Collection status<select id="computers-collection-status" data-inventory-filter="computers" data-filter-key="collection_status"><option value="">All statuses</option><option>NOT_COLLECTED</option><option>NOT_ATTEMPTED</option><option>SUCCESS</option><option>PARTIAL</option><option>ACCESS_DENIED</option><option>UNREACHABLE</option><option>TIMEOUT</option><option>FAILED</option></select></label>
+                <button class="secondary-button" type="button" data-refresh-view="computers" title="Refresh computers">Refresh</button>
+            </div>
+            <div class="table-heading"><h3>Computer observations</h3><span id="computers-result-count" class="result-count">0</span></div>
+            <div class="inventory-table-scroll">
+                <table class="inventory-table" aria-label="Computer inventory"><thead><tr id="computers-head"></tr></thead><tbody id="computers-rows"></tbody></table>
+                <div id="computers-empty" class="empty-state"><span class="empty-index">02</span><div><strong>No COMPUTER observations</strong><p>Only observations with current COMPUTER classification are listed.</p></div></div>
+                <p id="computers-message" class="message-line" role="status" aria-live="polite"></p>
+            </div>
         </section>
-        <section class="view-panel placeholder-panel" data-panel="other-devices" hidden>
-            <p class="eyebrow">DEVICE VIEW</p><h2>Other Devices</h2><p>No other-device observations yet.</p>
+        <section class="view-panel" data-panel="other-devices" hidden>
+            <div class="section-heading"><div><p class="eyebrow">UNCLASSIFIED / NON-COMPUTER</p><h2 id="other-title">Other Devices</h2></div><p class="quiet-status">Confirmed non-computers and unknown observations remain distinct.</p></div>
+            <div class="inventory-toolbar">
+                <label class="search-control" for="other-search">Search devices<input id="other-search" data-inventory-search="other-devices" type="search" placeholder="IP, MAC, hostname, type, range…"></label>
+                <label>Classification<select id="other-classification" data-inventory-filter="other-devices" data-filter-key="classification"><option value="">All categories</option><option>OTHER_DEVICE</option><option>UNKNOWN</option></select></label>
+                <label>Reachability<select id="other-reachability" data-inventory-filter="other-devices" data-filter-key="reachability"><option value="">All states</option><option>REACHABLE</option><option>NO_RESPONSE</option><option>NOT_TESTED</option><option>ERROR</option></select></label>
+                <button class="secondary-button" type="button" data-refresh-view="other-devices" title="Refresh other devices">Refresh</button>
+            </div>
+            <div class="table-heading"><h3>Other device observations</h3><span id="other-result-count" class="result-count">0</span></div>
+            <div class="inventory-table-scroll">
+                <table class="inventory-table" aria-label="Other device inventory"><thead><tr id="other-head"></tr></thead><tbody id="other-rows"></tbody></table>
+                <div id="other-empty" class="empty-state"><span class="empty-index">03</span><div><strong>No other-device observations</strong><p>Unknown and confirmed non-computer observations appear here.</p></div></div>
+                <p id="other-message" class="message-line" role="status" aria-live="polite"></p>
+            </div>
         </section>
         <section class="view-panel placeholder-panel" data-panel="ranges" hidden>
             <div class="section-heading">
@@ -112,6 +141,29 @@
             </div>
         </section>
     </main>
+    <dialog id="observation-details" class="details-dialog" aria-labelledby="details-title">
+        <div class="details-header"><div><p class="eyebrow">DATABASE OBSERVATION</p><h2 id="details-title">Observation details</h2></div><button id="details-close" class="icon-button" type="button" aria-label="Close details" title="Close">×</button></div>
+        <div id="details-content" class="details-content"></div>
+        <section class="classification-editor" aria-labelledby="classification-editor-title">
+            <h3 id="classification-editor-title">Operator classification</h3>
+            <p class="scope-note">Classification is an operator statement, not proof of Windows identity. Evidence is recorded against this scan observation only.</p>
+            <form id="classification-form">
+                <label for="classification-value">Classification</label>
+                <select id="classification-value" required><option>COMPUTER</option><option>OTHER_DEVICE</option><option>UNKNOWN</option></select>
+                <label for="classification-detail">Authorized inventory basis</label>
+                <textarea id="classification-detail" maxlength="2000" rows="3" required></textarea>
+                <label class="confirm-toggle"><input id="classification-confirmed" type="checkbox" required> I confirm this classification from authorized inventory knowledge.</label>
+                <button class="primary-button" type="submit">Save classification evidence</button>
+            </form>
+            <p id="classification-message" class="message-line" role="status" aria-live="polite"></p>
+        </section>
+        <section id="windows-collection-panel" class="collection-action" hidden>
+            <h3>Windows collection</h3>
+            <p id="windows-collection-config" class="scope-note">Checking collection configuration…</p>
+            <button id="windows-collect" class="secondary-button" type="button" disabled>Collect Windows details</button>
+            <p id="windows-collection-message" class="message-line" role="status" aria-live="polite"></p>
+        </section>
+    </dialog>
     <footer><span>IpScan</span><span>Database: IpScan</span><span>Time zone: Asia/Bangkok</span></footer>
 </body>
 </html>

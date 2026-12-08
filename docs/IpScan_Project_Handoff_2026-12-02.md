@@ -1,6 +1,6 @@
 # IpScan — Project Handoff
 
-**Date:** 2 December 2026
+**Date:** 8 December 2026
 **Purpose:** Use this document to start a new chat and begin developing IpScan without reviewing the entire OpcTagManager conversation.
 
 ## 1. Project Overview
@@ -206,12 +206,13 @@ Deliver a discovery report containing the verified file inventory, API and SQL d
 - [x] Phase 1.4 standalone network inventory foundation implemented and verified; details are in [IpScan_Phase1_4_Standalone_Network_Inventory_Report.md](IpScan_Phase1_4_Standalone_Network_Inventory_Report.md).
 - [x] Phase 1.5 database-backed range management, active-range authorization, multi-range scan sessions, overlap handling, persistence, and progress implemented; details are in [IpScan_Phase1_5_Range_Management_and_Scan_Orchestration_Report.md](IpScan_Phase1_5_Range_Management_and_Scan_Orchestration_Report.md).
 - [x] Phase 1.5 checkpoint committed and pushed as `9c7ef660497aaa35e9678bee66cdac7d9c0fbb80` (`feat: implement database-backed IP range management and multi-range scan orchestration`).
-- [x] Phase 1.6 Windows CIM collection and approved ComputerName migration implemented and verified; details are in [IpScan_Phase1_6_Windows_Computer_Collection_Report.md](IpScan_Phase1_6_Windows_Computer_Collection_Report.md). Phase 1.6 changes remain uncommitted and unpushed.
+- [x] Phase 1.6 Windows CIM collection and approved ComputerName migration implemented and verified; details are in [IpScan_Phase1_6_Windows_Computer_Collection_Report.md](IpScan_Phase1_6_Windows_Computer_Collection_Report.md). Phase 1.6 was committed and pushed as `ef86bd9a108cfb1950bfb490d404e244f03b40a0` (`feat: implement authorized Windows computer inventory collection`).
+- [x] Phase 1.7 database-backed Computers and Other Devices views, operator classification evidence, observation details/history, filters, and UI tests implemented and verified; details are in [IpScan_Phase1_7_Inventory_Views_Report.md](IpScan_Phase1_7_Inventory_Views_Report.md). Phase 1.7 changes remain local, unstaged, uncommitted, and unpushed.
 - [x] Confirmed fresh-database rule: no OpcTagManager records may be extracted, migrated, imported, synchronized, or copied; only source code/design patterns and IpScan's IEEE OUI reference CSVs may be reused.
-- [ ] Phase 1.7: complete the Computers and Other Devices result views.
 - [ ] Obtain explicit scan-scope approval before any live network scans.
-- [ ] Review standalone deployment and repository publication plans with the user before committing or pushing.
+- [ ] Establish approved API caller restrictions before exposing the app beyond a trusted isolated management network.
+- [ ] Review standalone deployment and repository publication plans with the user before committing or pushing Phase 1.7.
 
-**Resume note:** Phases 1.1 through 1.6 are complete. Do not repeat project initialization, discovery, design, database foundation, range/orchestration, or Windows collection implementation. Stop before Phase 1.7 until approved. Live probes and Windows collection remain disabled unless explicitly enabled through the process environment and must not run without approved scope and target authorization. Phase 1.6 has no evidence-producing COMPUTER classification workflow yet, so Windows collection is fail-closed for ordinary scan observations. The ComputerName migration adds only the approved nullable column; interface snapshots cannot be attributed to individual collection attempts until a separate schema change is approved. Never access or transfer OpcTagManager records.
+**Resume note:** Phases 1.1 through 1.7 are complete. Phase 1.7 is local and uncommitted; do not commit or push it without explicit approval. Do not repeat project initialization, discovery, design, database foundation, range/orchestration, or Windows collection implementation. Phase 1.8 has not started. Live probes and Windows collection remain disabled unless explicitly enabled through the process environment, and must not run without approved scope and target authorization. Operator classification is recorded against an exact observation ID with fixed `IpScan.OperatorReview` / `manual_verification` evidence. The application has no authenticated-caller authorization; restrict it to a trusted isolated management network with an approved ACL/firewall allowlist or reverse proxy before exposure. The existing nullable ComputerName migration is the only approved schema change; interface snapshots cannot be attributed to individual collection attempts unless a separate schema change is approved. Never access or transfer OpcTagManager records.
 
 This document records the approved project direction and current handoff status. The Phase 1.3 through Phase 1.6 reports record their implementation and verification evidence.
